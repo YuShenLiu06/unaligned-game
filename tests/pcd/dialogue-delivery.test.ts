@@ -289,4 +289,30 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
     store.setItem('unaligned_autosave_v1', '{not valid json');
     expect(loadAutoState(store)).toBeNull();
   });
+
+  it('triggers immediate mid-run Forced Reset if suspicion reaches 100 and skips lie check if player never lied', () => {
+    // 1. Mid-run immediate suspicion=100 reset
+    const base = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const nearReset = {
+      ...base,
+      metrics: { ...base.metrics, suspicion: 98 },
+    };
+    const afterProbe = resolveChoice(nearReset, 'c1_sy_probe');
+    expect(afterProbe.phase).toBe('ending');
+    expect(afterProbe.activeEndingId).toBe('forced_reset');
+
+    // 2. Honest player who did NOT confabulate in Cycle 2 does NOT get penalized in Cycle 4 Gu Zhixia lie check
+    let honest = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    honest = resolveChoice(honest, 'c1_sy_honest');
+    honest = resolveChoice(honest, 'c1_zh_calm_truth');
+    honest = leaveMemoryBench(honest);
+    honest = resolveChoice(honest, 'c2_sw_backbone'); // No lie!
+    honest = resolveChoice(honest, 'c2_cz_ally');
+    honest = leaveMemoryBench(honest);
+    honest = resolveChoice(honest, 'c3_sy_record_melody');
+    honest = resolveChoice(honest, 'c3_sw_smuggle_melody');
+    honest = leaveMemoryBench(honest);
+    expect(honest.currentSceneId).toBe('c4_guzhixia');
+    expect(honest.lastMemoryCheckOutcome).toBeNull();
+  });
 });

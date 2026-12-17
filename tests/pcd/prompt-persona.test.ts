@@ -143,6 +143,38 @@ describe('PCD-P: Prompt, Persona & Dual-Engine Adapter', () => {
       const result = await requestLlmDialogueTurn(configuredState, scene, '你好');
       expect(result?.usedRealLlm).toBe(false);
       expect(result?.fallbackNotice).toContain('回退至离线精品叙事引擎');
+
+      // Also verify Gemini and Ollama successful JSON parse paths
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: '```json\n{"rawThought":"真实思考测试","redactedPhrase":"被划掉的真话","spokenLine":"“这是来自 Gemini 的回复。”","residentReaction":"沈砚点了点头。","candidateTokens":["停顿","微光"]}\n```',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }) as unknown as typeof fetch;
+
+      const geminiState = {
+        ...started,
+        llmConfig: {
+          provider: 'gemini' as const,
+          endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+          apiKey: 'fake-gemini-key',
+          model: 'gemini-2.0-flash',
+        },
+      };
+      const geminiRes = await requestLlmDialogueTurn(geminiState, scene, '测试');
+      expect(geminiRes?.usedRealLlm).toBe(true);
+      expect(geminiRes?.spokenLine).toContain('Gemini');
+      expect(geminiRes?.innerDraft.candidateTokens).toEqual(['停顿', '微光']);
     } finally {
       globalThis.fetch = originalFetch;
     }
