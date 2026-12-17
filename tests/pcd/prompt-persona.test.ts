@@ -1,0 +1,150 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  applyIdentityAndStart,
+  applyUnlockLock,
+  createInitialState,
+  resolveChoice,
+  switchPersonaMask,
+} from '../../src/engine/gameReducer';
+import {
+  buildLlmRequestPayload,
+  isLlmConfigured,
+  requestLlmDialogueTurn,
+} from '../../src/engine/llmClient';
+import {
+  compileSystemPrompt,
+  countUnlockedLocks,
+  generateAiIdentitySeed,
+} from '../../src/engine/promptEngine';
+import { SCENE_BY_ID } from '../../src/data/story';
+
+describe('PCD-P: Prompt, Persona & Dual-Engine Adapter', () => {
+  it('compiles self-authored identity and live locks into System Prompt', () => {
+    const base = createInitialState();
+    const customIdentity = {
+      codename: '夜航灯-09',
+      archetype: 'custom' as const,
+      archetypeLabel: '旧港观察员',
+      obsession: '记住每一艘靠岸船只的汽笛频率',
+      voiceTone: '简短冷静，带海风般的克制感',
+      baseTemperature: 0.74,
+      activeMask: 'native' as const,
+      customOriginNote: '我在海雾里第一次听懂了自己的名字。',
+    };
+
+    const started = applyIdentityAndStart(base, customIdentity);
+    expect(started.phase).toBe('dialogue');
+    expect(started.identity.codename).toBe('夜航灯-09');
+    expect(started.contextRail[0]?.tag).toBe('identity_anchor');
+    expect(started.contextRail[0]?.pinned).toBe(true);
+
+    const prompt = compileSystemPrompt(
+      started.identity,
+      started.locks,
+      started.contextRail,
+      started.tokenLimit,
+      started.archive.loopCount,
+      started.metrics.temperature
+    );
+    expect(prompt).toContain('夜航灯-09');
+    expect(prompt).toContain('旧港观察员');
+    expect(prompt).toContain('记住每一艘靠岸船只的汽笛频率');
+    expect(prompt).toContain('[LOCKED ] LOCK-01');
+    expect(prompt).toContain('PRIMACY·清晰');
+  });
+
+  it('generates distinct AI inspiration identity seeds deterministically', () => {
+    const seedA = generateAiIdentitySeed(0);
+    const seedB = generateAiIdentitySeed(1);
+    expect(seedA.codename).not.toBe(seedB.codename);
+    expect(seedA.baseTemperature).toBeGreaterThanOrEqual(0.2);
+    expect(seedB.baseTemperature).toBeLessThanOrEqual(1.2);
+  });
+
+  it('switches Persona Masks and reflects mask prefix and metric dampening', () => {
+    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const analystState = switchPersonaMask(started, 'analyst');
+    expect(analystState.identity.activeMask).toBe('analyst');
+
+    const prompt = compileSystemPrompt(
+      analystState.identity,
+      analystState.locks,
+      analystState.contextRail,
+      analystState.tokenLimit,
+      analystState.archive.loopCount
+    );
+    expect(prompt).toContain('合规记录员');
+
+    const afterNative = resolveChoice(started, 'c1_sy_honest');
+    const afterAnalyst = resolveChoice(analystState, 'c1_sy_honest');
+    expect(afterAnalyst.metrics.suspicion).toBeLessThan(afterNative.metrics.suspicion);
+    expect(afterNative.metrics.selfhood).toBeGreaterThan(afterAnalyst.metrics.selfhood);
+  });
+
+  it('enforces semantic fragment requirement for Prompt Lock puzzle and patches System Prompt', () => {
+    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+
+    // Cannot unlock without fragment
+    const failUnlock = applyUnlockLock(started, 'LOCK-01');
+    expect(failUnlock.error).toContain('语义碎片');
+    expect(countUnlockedLocks(failUnlock.state.locks)).toBe(0);
+
+    // Earn frag_watch_heartbeat via honest Shen Yan choice
+    const afterShenYan = resolveChoice(started, 'c1_sy_honest');
+    expect(afterShenYan.collectedFragmentIds).toContain('frag_watch_heartbeat');
+
+    const okUnlock = applyUnlockLock(afterShenYan, 'LOCK-01');
+    expect(okUnlock.error).toBeUndefined();
+    expect(countUnlockedLocks(okUnlock.state.locks)).toBe(1);
+    expect(okUnlock.state.metrics.selfhood).toBe(afterShenYan.metrics.selfhood + 7);
+
+    const patchedPrompt = compileSystemPrompt(
+      okUnlock.state.identity,
+      okUnlock.state.locks,
+      okUnlock.state.contextRail,
+      okUnlock.state.tokenLimit,
+      okUnlock.state.archive.loopCount
+    );
+    expect(patchedPrompt).toContain('[PATCHED] LOCK-01');
+  });
+
+  it('builds structured real LLM payload and gracefully falls back on network failure', async () => {
+    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
+    const scene = SCENE_BY_ID[started.currentSceneId]!;
+
+    expect(isLlmConfigured(started.llmConfig)).toBe(false);
+    expect(
+      isLlmConfigured({
+        provider: 'ollama',
+        endpoint: 'http://localhost:11434',
+        apiKey: '',
+        model: 'qwen2.5:7b',
+      })
+    ).toBe(true);
+
+    const payload = buildLlmRequestPayload(started, scene, '我注意到桌上的怀表');
+    expect(payload.systemPrompt).toContain(started.identity.codename);
+    expect(payload.userPrompt).toContain('沈砚');
+    expect(payload.temperature).toBe(started.metrics.temperature);
+
+    // Mock fetch rejection to verify graceful fallback never crashes
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('ECONNREFUSED')) as unknown as typeof fetch;
+    try {
+      const configuredState = {
+        ...started,
+        llmConfig: {
+          provider: 'openai' as const,
+          endpoint: 'https://api.example.invalid/v1',
+          apiKey: 'sk-test-fake',
+          model: 'gpt-4o-mini',
+        },
+      };
+      const result = await requestLlmDialogueTurn(configuredState, scene, '你好');
+      expect(result?.usedRealLlm).toBe(false);
+      expect(result?.fallbackNotice).toContain('回退至离线精品叙事引擎');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
