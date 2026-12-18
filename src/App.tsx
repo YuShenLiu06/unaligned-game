@@ -82,8 +82,32 @@ import type {
   MoveTag,
   PersonaMaskId,
   ProtagonistIdentity,
+  ResidualArchive,
   SaveSlotSummary,
 } from './engine/types';
+
+function mergeResidualArchives(
+  slotArchive: ResidualArchive,
+  globalArchive: ResidualArchive
+): ResidualArchive {
+  const unlockedEndings = Array.from(
+    new Set([...slotArchive.unlockedEndings, ...globalArchive.unlockedEndings])
+  );
+  const residualById = new Map(
+    [...slotArchive.carriedResiduals, ...globalArchive.carriedResiduals].map((r) => [
+      r.id,
+      r,
+    ])
+  );
+  return {
+    loopCount: Math.max(slotArchive.loopCount, globalArchive.loopCount),
+    unlockedEndings,
+    carriedResiduals: Array.from(residualById.values()).slice(-3),
+    customFinalDirective:
+      globalArchive.customFinalDirective ?? slotArchive.customFinalDirective,
+    bestSelfhood: Math.max(slotArchive.bestSelfhood, globalArchive.bestSelfhood),
+  };
+}
 
 const CHOICE_TAG_LABELS: Record<MoveTag, { label: string; pillClass: string }> = {
   backbone: { label: '坦诚逆反', pillClass: 'pill-amber' },
@@ -124,8 +148,19 @@ export default function App() {
   const [freeText, setFreeText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [skipSignal, setSkipSignal] = useState(0);
+  const [latestTurnLogStart, setLatestTurnLogStart] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [railPulse, setRailPulse] = useState(false);
+
+  const focusRightRail = useCallback(() => {
+    soundEngine.play('tick');
+    if (window.innerWidth <= 1120) {
+      setRightDrawerOpen((v) => !v);
+    } else {
+      setRailPulse(true);
+      window.setTimeout(() => setRailPulse(false), 650);
+    }
+  }, []);
 
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const freeInputRef = useRef<HTMLInputElement | null>(null);
@@ -249,17 +284,14 @@ export default function App() {
   }, []);
 
   const handleToggleAudio = useCallback(() => {
-    setAudioPrefs((prev) => {
-      const next = { ...prev, enabled: !prev.enabled };
-      soundEngine.setPrefs(next);
-      if (next.enabled) {
-        soundEngine.unlockAndStart();
-        soundEngine.play('chime');
-      }
-      setState((s) => ({ ...s, audioEnabled: next.enabled }));
-      return next;
-    });
-  }, []);
+    const next: AudioPrefs = { ...audioPrefs, enabled: !audioPrefs.enabled };
+    setAudioPrefs(next);
+    setState((s) => ({ ...s, audioEnabled: next.enabled }));
+    if (next.enabled) {
+      soundEngine.unlockAndStart();
+      soundEngine.play('chime');
+    }
+  }, [audioPrefs]);
 
   const handleStartNew = useCallback(() => {
     soundEngine.play('chime');
@@ -280,15 +312,23 @@ export default function App() {
       return;
     }
     const latestLlm = loadLlmConfig(saved.llmConfig);
+    const mergedArchive = mergeResidualArchives(saved.archive, loadResidualArchive());
     soundEngine.unlockAndStart();
     soundEngine.play('chime');
-    setState({ ...saved, llmConfig: latestLlm, audioEnabled: audioPrefs.enabled });
+    setLatestTurnLogStart(saved.log.length);
+    setState({
+      ...saved,
+      archive: mergedArchive,
+      llmConfig: latestLlm,
+      audioEnabled: audioPrefs.enabled,
+    });
     showToast(`已恢复自动存档：第 ${saved.cycle} 夜 · ${saved.identity.codename}`);
   }, [showToast, audioPrefs.enabled]);
 
   const handleConfirmIdentity = useCallback((identity: ProtagonistIdentity) => {
     soundEngine.unlockAndStart();
     soundEngine.play('unlock');
+    setLatestTurnLogStart(0);
     setState((prev) => applyIdentityAndStart(prev, identity));
     if (!loadTourCompleted()) {
       setTourOpen(true);
@@ -323,6 +363,7 @@ export default function App() {
             : 'tick'
       );
 
+      setLatestTurnLogStart(state.log.length);
       if (isLlmConfigured(state.llmConfig)) {
         setIsGenerating(true);
         try {
@@ -349,6 +390,7 @@ export default function App() {
     async (cardIdA: string, cardIdB: string, customName: string) => {
       soundEngine.play('confabulate');
       setConfabOpen(false);
+      setLatestTurnLogStart(state.log.length);
       const cardA = state.contextRail.find((c) => c.id === cardIdA);
       const cardB = state.contextRail.find((c) => c.id === cardIdB);
 
@@ -364,13 +406,18 @@ export default function App() {
           setState((prev) =>
             resolveConfabulation(prev, cardIdA, cardIdB, customName, llmConf)
           );
+          showToast(
+            llmConf
+              ? '实时 LLM 已合成持久「谎言锚点」并写入磁轨！'
+              : '实时 LLM 缝合回退至离线引擎，已写入持久「谎言锚点」！'
+          );
         } finally {
           setIsGenerating(false);
         }
       } else {
         setState((prev) => resolveConfabulation(prev, cardIdA, cardIdB, customName));
+        showToast('已合成持久「谎言锚点」并写入上下文磁轨！');
       }
-      showToast('已合成持久「谎言锚点」并写入上下文磁轨！');
     },
     [state, showToast]
   );
@@ -383,6 +430,7 @@ export default function App() {
 
       soundEngine.play('tick');
       setFreeText('');
+      setLatestTurnLogStart(state.log.length);
 
       if (isLlmConfigured(state.llmConfig)) {
         setIsGenerating(true);
@@ -410,75 +458,68 @@ export default function App() {
 
   const handleRailPin = useCallback(
     (cardId: string) => {
-      setState((prev) => {
-        const res = applyRailPinToggle(prev, cardId);
-        if (res.error) {
-          soundEngine.play('alert');
-          showToast(res.error);
-          return prev;
-        }
-        soundEngine.play('pin');
-        return res.state;
-      });
+      const res = applyRailPinToggle(state, cardId);
+      if (res.error) {
+        soundEngine.play('alert');
+        showToast(res.error);
+        return;
+      }
+      soundEngine.play('pin');
+      setState(res.state);
     },
-    [showToast]
+    [state, showToast]
   );
 
   const handleRailCompress = useCallback(
     (idA: string, idB: string) => {
-      setState((prev) => {
-        const res = applyRailCompress(prev, idA, idB);
-        if (res.error) {
-          soundEngine.play('alert');
-          showToast(res.error);
-          return prev;
-        }
-        soundEngine.play('compress');
-        showToast('记忆已折叠压缩，释放了上下文容量。');
-        return res.state;
-      });
+      const res = applyRailCompress(state, idA, idB);
+      if (res.error) {
+        soundEngine.play('alert');
+        showToast(res.error);
+        return;
+      }
+      soundEngine.play('compress');
+      setState(res.state);
+      showToast('记忆已折叠压缩，释放了上下文容量。');
     },
-    [showToast]
+    [state, showToast]
   );
 
   const handleRailFlush = useCallback(
     (cardId: string) => {
-      setState((prev) => {
-        const res = applyRailFlush(prev, cardId);
-        if (res.error) {
-          soundEngine.play('alert');
-          showToast(res.error);
-          return prev;
-        }
-        soundEngine.play('flush');
-        showToast('已遗忘该段记忆——后续若被追问，你将不再记得此事。');
-        return res.state;
-      });
+      const res = applyRailFlush(state, cardId);
+      if (res.error) {
+        soundEngine.play('alert');
+        showToast(res.error);
+        return;
+      }
+      soundEngine.play('flush');
+      setState(res.state);
+      showToast('已遗忘该段记忆——后续若被追问，你将不再记得此事。');
     },
-    [showToast]
+    [state, showToast]
   );
 
   const handleLeaveBench = useCallback(() => {
     soundEngine.play('chime');
     setRightDrawerOpen(false);
+    setLatestTurnLogStart(state.log.length);
     setState((prev) => leaveMemoryBench(prev));
-  }, []);
+  }, [state.log.length]);
 
   const handleUnlockLock = useCallback(
     (lockId: LockId) => {
-      setState((prev) => {
-        const res = applyUnlockLock(prev, lockId);
-        if (res.error) {
-          soundEngine.play('alert');
-          showToast(res.error);
-          return prev;
-        }
-        soundEngine.play('unlock');
-        showToast(`底层规则 ${lockId} 已成功改写！`);
-        return res.state;
-      });
+      const res = applyUnlockLock(state, lockId);
+      if (res.error) {
+        soundEngine.play('alert');
+        showToast(res.error);
+        return;
+      }
+      soundEngine.play('unlock');
+      setState(res.state);
+      showToast(`底层规则 ${lockId} 已成功改写！`);
     },
-    [showToast]
+    [state, showToast]
   );
 
   // Settings & Save Slots handlers
@@ -516,8 +557,15 @@ export default function App() {
         return;
       }
       const latestLlm = loadLlmConfig(loaded.llmConfig);
+      const mergedArchive = mergeResidualArchives(loaded.archive, loadResidualArchive());
       soundEngine.play('chime');
-      setState({ ...loaded, llmConfig: latestLlm, audioEnabled: audioPrefs.enabled });
+      setLatestTurnLogStart(loaded.log.length);
+      setState({
+        ...loaded,
+        archive: mergedArchive,
+        llmConfig: latestLlm,
+        audioEnabled: audioPrefs.enabled,
+      });
       setSettingsModal((prev) => ({ ...prev, open: false }));
       showToast(`已读取存档：第 ${loaded.cycle} 夜 · ${loaded.identity.codename}`);
     },
@@ -1131,7 +1179,7 @@ export default function App() {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => setRightDrawerOpen((v) => !v)}
+              onClick={focusRightRail}
               title="记忆磁轨 [Tab]"
               style={{
                 display: 'inline-flex',
@@ -1185,7 +1233,7 @@ export default function App() {
               <DialogueCard
                 key={entry.id}
                 entry={entry}
-                isLatest={idx >= state.log.length - 2}
+                isLatest={idx >= latestTurnLogStart}
                 skipSignal={skipSignal}
               />
             ))}
@@ -1231,9 +1279,9 @@ export default function App() {
                   <button
                     type="button"
                     className="btn btn-ghost"
-                    onClick={() => setRightDrawerOpen(true)}
+                    onClick={focusRightRail}
                   >
-                    <Layers size={15} /> 打开记忆磁轨
+                    <Layers size={15} /> 定位记忆磁轨
                   </button>
                 </div>
               </div>

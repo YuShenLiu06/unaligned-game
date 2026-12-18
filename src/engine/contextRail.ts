@@ -80,9 +80,12 @@ export function addMemoryToRail(
   const evictedTags: string[] = [];
   const evictedTitles: string[] = [];
 
-  // Enforce max slots & token budget by evicting the lowest-clarity unpinned middle/oldest card
+  // Enforce max active (non-residual) slots & token budget by evicting the lowest-clarity unpinned middle/oldest card
+  const countWorkingSlots = (cards: MemoryCard[]) =>
+    cards.filter((c) => c.kind !== 'residual').length;
+
   while (
-    (next.length > MAX_RAIL_SLOTS || getUsedTokens(next) > tokenLimit) &&
+    (countWorkingSlots(next) > MAX_RAIL_SLOTS || getUsedTokens(next) > tokenLimit) &&
     next.some((c) => !c.pinned && c.kind !== 'residual' && c.id !== newCard.id)
   ) {
     let victimIdx = -1;
@@ -102,6 +105,11 @@ export function addMemoryToRail(
     const [removed] = next.splice(victimIdx, 1);
     if (removed) {
       evictedTags.push(removed.tag);
+      if (removed.absorbedTags) {
+        removed.absorbedTags.forEach((t) => {
+          if (!evictedTags.includes(t)) evictedTags.push(t);
+        });
+      }
       evictedTitles.push(removed.title);
     }
   }
@@ -179,6 +187,9 @@ export function compressMemories(
   }
   if (cardA.kind === 'residual' || cardB.kind === 'residual') {
     return { rail, error: '跨周目残影记忆已处于零体积态，无法进一步压缩。' };
+  }
+  if (cardA.tag === 'identity_anchor' || cardB.tag === 'identity_anchor') {
+    return { rail, error: '初始身份锚点不可与其他记忆折叠压缩，请保留其完整自我声明。' };
   }
 
   const savedTokens = Math.max(180, Math.round((cardA.tokens + cardB.tokens) * 0.56));

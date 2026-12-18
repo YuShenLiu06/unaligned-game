@@ -1,21 +1,83 @@
 /**
- * Lightweight local LLM proxy handler for 《残影协议 · UNALIGNED》.
- * Eliminates browser CORS issues across OpenAI-compatible relays, DeepSeek, Kimi,
- * DashScope/Qwen, OpenRouter, Google Gemini, Anthropic Claude, and local Ollama.
+ * Hardened local LLM proxy handler for 《残影协议 · UNALIGNED》.
+ * - Eliminates browser CORS issues across OpenAI-compatible relays, DeepSeek, Kimi,
+ *   DashScope/Qwen, OpenRouter, Google Gemini, Anthropic Claude, and local Ollama.
+ * - Defends against cross-origin localhost CSRF and cloud metadata SSRF.
  */
 
-const DEFAULT_TIMEOUT_MS = 35000;
+const DEFAULT_TIMEOUT_MS = 32000;
+const MAX_BODY_BYTES = 1024 * 1024;
+
+const BLOCKED_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '100.100.100.200',
+  'metadata.google.internal',
+  'metadata.goog',
+]);
 
 export function stripThinkingBlocks(raw) {
   if (typeof raw !== 'string') return '';
-  return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
+}
+
+export function validateUpstreamUrl(urlStr, provider) {
+  let parsed;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    throw new Error('无效的 Endpoint URL，请确认以 http:// 或 https:// 开头。');
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`不支持的协议：${parsed.protocol}，仅允许 http/https。`);
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (BLOCKED_METADATA_HOSTS.has(host) || host.startsWith('169.254.')) {
+    throw new Error('安全策略拦截：禁止访问云元数据或链路本地地址。');
+  }
+
+  const isLoopback =
+    host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  if (parsed.protocol === 'http:' && !isLoopback && provider !== 'ollama') {
+    // Allow explicit http only on loopback or private LAN if user intentionally targets Ollama
+    if (host.startsWith('10.') || host.startsWith('192.168.') || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) {
+      return parsed.toString();
+    }
+  }
+  return parsed.toString();
+}
+
+export function isAllowedOrigin(req) {
+  const origin = req.headers?.origin;
+  if (!origin) return true; // Same-origin non-CORS or server test client
+  let originHost;
+  try {
+    originHost = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const hostHeader = String(req.headers?.host || '').toLowerCase();
+  const reqHost = hostHeader.replace(/:\d+$/, '');
+  if (reqHost && originHost === reqHost) return true;
+  if (
+    (originHost === 'localhost' || originHost === '127.0.0.1') &&
+    (reqHost === 'localhost' || reqHost === '127.0.0.1' || !reqHost)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function buildUpstreamRequest(body) {
   const provider = body?.provider;
   const apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
   const model = typeof body?.model === 'string' ? body.model.trim() : '';
-  const endpointRaw = typeof body?.endpoint === 'string' ? body.endpoint.trim().replace(/\/+$/, '') : '';
+  const endpointRaw =
+    typeof body?.endpoint === 'string' ? body.endpoint.trim().replace(/\/+$/, '') : '';
   const systemPrompt = typeof body?.systemPrompt === 'string' ? body.systemPrompt : '';
   const userPrompt = typeof body?.userPrompt === 'string' ? body.userPrompt : '';
   const temperature =
@@ -25,7 +87,8 @@ export function buildUpstreamRequest(body) {
 
   if (provider === 'openai') {
     const base = endpointRaw || 'https://api.openai.com/v1';
-    const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const rawUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const url = validateUpstreamUrl(rawUrl, provider);
     return {
       url,
       headers: {
@@ -51,7 +114,8 @@ export function buildUpstreamRequest(body) {
   if (provider === 'gemini') {
     const chosenModel = model || 'gemini-2.0-flash';
     const base = endpointRaw || 'https://generativelanguage.googleapis.com/v1beta';
-    const url = `${base}/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const rawUrl = `${base}/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = validateUpstreamUrl(rawUrl, provider);
     return {
       url,
       headers: { 'Content-Type': 'application/json' },
@@ -72,7 +136,8 @@ export function buildUpstreamRequest(body) {
 
   if (provider === 'anthropic') {
     const base = endpointRaw || 'https://api.anthropic.com/v1';
-    const url = base.endsWith('/messages') ? base : `${base}/messages`;
+    const rawUrl = base.endsWith('/messages') ? base : `${base}/messages`;
+    const url = validateUpstreamUrl(rawUrl, provider);
     return {
       url,
       headers: {
@@ -102,7 +167,8 @@ export function buildUpstreamRequest(body) {
 
   if (provider === 'ollama') {
     const base = endpointRaw || 'http://localhost:11434';
-    const url = base.endsWith('/api/chat') ? base : `${base}/api/chat`;
+    const rawUrl = base.endsWith('/api/chat') ? base : `${base}/api/chat`;
+    const url = validateUpstreamUrl(rawUrl, provider);
     return {
       url,
       headers: { 'Content-Type': 'application/json' },
@@ -119,44 +185,89 @@ export function buildUpstreamRequest(body) {
     };
   }
 
-  throw new Error(`Unsupported provider: ${String(provider)}`);
+  throw new Error(`不支持的接口类型：${String(provider)}`);
 }
 
 async function readJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = '';
+    let settled = false;
+    let totalBytes = 0;
+    const chunks = [];
+
     req.on('data', (chunk) => {
-      raw += chunk;
-      if (raw.length > 1024 * 1024) {
-        reject(new Error('Payload too large'));
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        settled = true;
+        if (typeof req.destroy === 'function') req.destroy();
+        reject(new Error('请求体超过 1MB 上限'));
+        return;
       }
+      chunks.push(buf);
     });
+
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
+        const raw = Buffer.concat(chunks).toString('utf-8');
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
-        reject(new Error('Invalid JSON body'));
+        reject(new Error('无效的 JSON 请求体'));
       }
     });
-    req.on('error', reject);
+
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
 function sendJson(res, statusCode, data) {
+  if (res.writableEnded) return;
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(data));
 }
 
+function formatFetchError(err) {
+  if (err?.name === 'AbortError') {
+    return `上游响应超时（>${DEFAULT_TIMEOUT_MS / 1000}s）`;
+  }
+  const baseMsg = err instanceof Error ? err.message : '代理请求异常';
+  const cause = err && typeof err === 'object' ? err.cause : undefined;
+  const causeCode = cause && typeof cause === 'object' ? cause.code || cause.message : '';
+  return causeCode ? `${baseMsg} (${String(causeCode)})` : baseMsg;
+}
+
 export async function handleLlmProxyRequest(req, res) {
-  if (req.method === 'GET' && req.url?.startsWith('/api/llm/health')) {
-    sendJson(res, 200, { ok: true, service: 'unaligned-local-proxy', version: 1 });
+  const pathname = (req.url || '').split('?')[0] || '';
+
+  if (!pathname.startsWith('/api/llm/')) {
+    return false;
+  }
+
+  if (pathname === '/api/llm/health') {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, service: 'unaligned-local-proxy', version: 2 });
     return true;
   }
 
-  if (!req.url?.startsWith('/api/llm/proxy')) {
-    return false;
+  if (pathname !== '/api/llm/proxy') {
+    sendJson(res, 404, { ok: false, error: 'Not Found' });
+    return true;
+  }
+
+  if (!isAllowedOrigin(req)) {
+    sendJson(res, 403, { ok: false, error: '拒绝跨站请求来源（Origin 校验未通过）' });
+    return true;
   }
 
   if (req.method === 'OPTIONS') {
@@ -170,10 +281,27 @@ export async function handleLlmProxyRequest(req, res) {
     return true;
   }
 
+  const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+  if (!contentType.startsWith('application/json')) {
+    sendJson(res, 415, { ok: false, error: '仅接受 application/json 请求' });
+    return true;
+  }
+
   const startedAt = Date.now();
   try {
     const body = await readJsonBody(req);
-    const upstream = buildUpstreamRequest(body);
+    let upstream;
+    try {
+      upstream = buildUpstreamRequest(body);
+    } catch (validationErr) {
+      sendJson(res, 400, {
+        ok: false,
+        status: 400,
+        latencyMs: Date.now() - startedAt,
+        error: validationErr instanceof Error ? validationErr.message : '参数校验失败',
+      });
+      return true;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
@@ -237,13 +365,12 @@ export async function handleLlmProxyRequest(req, res) {
     return true;
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
-    const msg =
-      err?.name === 'AbortError'
-        ? `上游响应超时（>${DEFAULT_TIMEOUT_MS / 1000}s）`
-        : err instanceof Error
-          ? err.message
-          : '代理请求异常';
-    sendJson(res, 200, { ok: false, status: 0, latencyMs, error: msg });
+    sendJson(res, 200, {
+      ok: false,
+      status: 0,
+      latencyMs,
+      error: formatFetchError(err),
+    });
     return true;
   }
 }

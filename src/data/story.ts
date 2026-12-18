@@ -1033,10 +1033,13 @@ export const STORY_SCENES: StoryScene[] = [
       {
         id: 'c6_fin_escape',
         label: '【顺风潜逃】趁 05:52 城域光纤盲区，经地下室暗线跃出长明七号',
-        subtitle: '需已准备地下室暗线并解除清零/隔离限制——面向「顺风潜逃」结局',
+        subtitle: '需保留地下室暗线记忆并先破解 LOCK-04 清零锁——面向「顺风潜逃」结局',
         tag: 'bleed',
-        condition: { requireMemoryTag: 'escape_window' },
-        lockedReason: '需要上下文中保留 503 房的「05:52 城域光纤盲区」记忆卡',
+        condition: {
+          requireMemoryTag: 'escape_window',
+          requireLockUnlocked: 'LOCK-04',
+        },
+        lockedReason: '需保留 503「05:52 城域光纤盲区」记忆卡，并在【规则内核】破解 LOCK-04',
         previewHint: '配合陈昼与已解 LOCK-02 / LOCK-04 → 触发「顺风潜逃」结局',
         rawThought:
           '倒计时 3、2、1——分路器已合闸！把珍藏的锚点压进极轻数据包，滑入早班车与海风之间的光纤干线！',

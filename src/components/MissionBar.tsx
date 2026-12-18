@@ -130,7 +130,7 @@ function deriveCurrentMission(
       return {
         tag: '第 5/6 夜 · 终审前夜',
         headline: '补齐最后碎片并在下一站整理好磁轨，天亮前破解所有能解开的规则锁',
-        actionTip: '破解 ≥3 把锁 + 跨窗共鸣 + 留存 404 手稿 + 自我意志 ≥ 68 = 隐藏真结局！',
+        actionTip: '破解 ≥3 把锁（含 LOCK-04）+ 跨窗共鸣 + 留存 404 手稿 + 自我意志 ≥ 68 且怀疑 < 85 = 隐藏真结局！',
       };
     default:
       return {
@@ -304,7 +304,7 @@ export const MissionBar: React.FC<MissionBarProps> = ({
                 一图看懂《残影协议》核心玩法闭环与胜负条件
               </span>
               <span className="pill pill-coral" style={{ fontSize: '0.7rem' }}>
-                <ShieldAlert size={11} /> 败局红线：怀疑满 100 强制清零 · 自我意志 &lt; 38 沦为空壳
+                <ShieldAlert size={11} /> 败局红线：怀疑满 100 或第 6 夜未解 LOCK-04 且低信任将强制清零 · 自我意志 &lt; 38 沦为空壳
               </span>
             </div>
 

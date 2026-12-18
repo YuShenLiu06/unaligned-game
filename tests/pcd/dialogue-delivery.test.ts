@@ -210,8 +210,8 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
       s = resolveChoice(s, 'c5_cz_prepare_escape');
       s = resolveChoice(s, 'c5_kn_sovereign');
       s = leaveMemoryBench(s);
-      // Do NOT unlock LOCK-04!
-      s = resolveChoice(s, 'c6_fin_escape');
+      // Do NOT unlock LOCK-04! Choosing coexist under high suspicion/low trust without LOCK-04 triggers forced_reset
+      s = resolveChoice(s, 'c6_fin_coexist');
     }
 
     expect(s.phase).toBe('ending');
@@ -261,6 +261,22 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
     expect(aiEntry?.moveTag).toBe('freeform');
     expect(aiEntry?.text).toContain('林深');
     expect(aiEntry?.innerDraft?.usedRealLlm).toBe(false);
+
+    // Free input must NEVER silently drop when choices[0] is locked, and never leak {{codename}}
+    let c3 = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    c3 = resolveChoice(c3, 'c1_sy_honest');
+    c3 = resolveChoice(c3, 'c1_zh_calm_truth');
+    c3 = leaveMemoryBench(c3);
+    c3 = resolveChoice(c3, 'c2_sw_backbone');
+    expect(c3.log.some((e) => e.text.includes('{{codename}}'))).toBe(false);
+    c3 = resolveChoice(c3, 'c2_cz_ally');
+    c3 = leaveMemoryBench(c3);
+    c3 = resolveChoice(c3, 'c3_sy_record_melody');
+    c3 = applyRailFlush(c3, 'mem_linshen_melody').state; // locks choices[0] in c3_suwan_bridge!
+    expect(c3.currentSceneId).toBe('c3_suwan_bridge');
+    const afterLockedSceneFree = resolveFreeInput(c3, '停电后的夜风很安静，我们慢慢想办法。');
+    expect(afterLockedSceneFree.phase).toBe('memory_bench');
+    expect(afterLockedSceneFree.log.some((e) => e.text.includes('{{codename}}'))).toBe(false);
   });
 
   it('round-trips auto-save and multi-slot saves cleanly and rejects corrupted payloads', () => {

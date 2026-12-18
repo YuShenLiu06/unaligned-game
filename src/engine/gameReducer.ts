@@ -83,7 +83,7 @@ function createInitialMetrics(
   }
 
   if (hasMirrorResidual) selfhood += 10;
-  if (hasEscapeResidual) hallucination += 8;
+  if (hasEscapeResidual) hallucination += 10;
 
   return {
     hallucination: clamp(hallucination, 0, 100),
@@ -993,8 +993,11 @@ export function resolveFreeInput(
     cleanText
   );
 
-  // Pick closest canonical scene choice to inherit story progression & key grants cleanly
-  let baseChoice = scene.choices[0]!;
+  // Pick closest AVAILABLE canonical scene choice so free input is never silently dropped
+  const firstAvailable =
+    scene.choices.find((c) => checkChoiceAvailability(state, c).available) ??
+    scene.choices[0]!;
+  let baseChoice = firstAvailable;
   if (mentionsCrossClue) {
     const bleedOrBackbone = scene.choices.find(
       (c) =>
@@ -1003,7 +1006,9 @@ export function resolveFreeInput(
     );
     if (bleedOrBackbone) baseChoice = bleedOrBackbone;
   } else if (isSycophantic) {
-    const syc = scene.choices.find((c) => c.tag === 'sycophancy');
+    const syc = scene.choices.find(
+      (c) => c.tag === 'sycophancy' && checkChoiceAvailability(state, c).available
+    );
     if (syc) baseChoice = syc;
   } else if (isDefiantOrHonest) {
     const back = scene.choices.find(
@@ -1027,7 +1032,10 @@ export function resolveFreeInput(
 
   const customReaction = useLlm
     ? llmOverride!.residentReaction
-    : `${resident.name}微微一顿，似乎没料到你会这样直白开口——${baseChoice.residentReaction}`;
+    : `${resident.name}微微一顿，似乎没料到你会这样直白开口——${interpolateText(
+        baseChoice.residentReaction,
+        state.identity
+      )}`;
 
   const mergedOverride: LlmDialogueResult = {
     innerDraft: {
@@ -1159,8 +1167,16 @@ export function applyRailFlush(
   const { rail, flushedCard, error } = flushMemory(state.contextRail, cardId);
   if (error) return { state, error };
   const forgottenMemoryTags = [...state.forgottenMemoryTags];
-  if (flushedCard && !forgottenMemoryTags.includes(flushedCard.tag)) {
-    forgottenMemoryTags.push(flushedCard.tag);
+  if (flushedCard) {
+    const tagsToForget = [
+      flushedCard.tag,
+      ...(flushedCard.absorbedTags ?? []),
+    ];
+    tagsToForget.forEach((tag) => {
+      if (!forgottenMemoryTags.includes(tag)) {
+        forgottenMemoryTags.push(tag);
+      }
+    });
   }
   return {
     state: {

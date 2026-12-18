@@ -76,9 +76,17 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({
         setSpotRect(null);
         return;
       }
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       const r = el.getBoundingClientRect();
       // Ignore hidden off-screen drawers on narrow screens
-      if (r.width < 20 || r.height < 20 || r.right < 0 || r.left > window.innerWidth) {
+      if (
+        r.width < 20 ||
+        r.height < 20 ||
+        r.right < 0 ||
+        r.left > window.innerWidth ||
+        r.bottom < 0 ||
+        r.top > window.innerHeight
+      ) {
         setSpotRect(null);
         return;
       }
@@ -100,7 +108,14 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         onFinish();
-      } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (stepIdx < TOUR_STEPS.length - 1) setStepIdx((i) => i + 1);
+        else onFinish();
+      } else if (
+        e.key === 'Enter' &&
+        (e.target as HTMLElement | null)?.tagName !== 'BUTTON'
+      ) {
         e.preventDefault();
         if (stepIdx < TOUR_STEPS.length - 1) setStepIdx((i) => i + 1);
         else onFinish();
@@ -158,12 +173,12 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({
         />
       )}
 
-      {/* Floating Editorial Guidance Card */}
+      {/* Floating Editorial Guidance Card — shifts clear of bottom composer on Step 3 */}
       <div
         style={{
           position: 'fixed',
           left: '50%',
-          top: '50%',
+          top: step.targetAttr === 'composer' ? '26%' : '50%',
           transform: 'translate(-50%, -50%)',
           width: 'min(520px, calc(100vw - 28px))',
           background: 'var(--bg-surface)',
@@ -280,7 +295,7 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({
             >
               {isLast ? (
                 <>
-                  <Check size={14} /> 明白了，开始第一夜
+                  <Check size={14} /> 明白了，开始游玩
                 </>
               ) : (
                 <>

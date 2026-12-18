@@ -24,8 +24,64 @@ import {
   type StorageLike,
 } from '../../src/engine/storage';
 import { SCENE_BY_ID } from '../../src/data/story';
-// @ts-expect-error ESM JS proxy helper verified directly at runtime
-import { buildUpstreamRequest, stripThinkingBlocks as proxyStripThink } from '../../server/llmProxy.mjs';
+import {
+  buildUpstreamRequest,
+  handleLlmProxyRequest,
+  stripThinkingBlocks as proxyStripThink,
+// @ts-expect-error ESM JS proxy module verified directly at runtime
+} from '../../server/llmProxy.mjs';
+
+function makeMockHttp(
+  method: string,
+  url: string,
+  headers: Record<string, string> = {},
+  bodyStr?: string
+) {
+  const listeners = new Map<string, Array<(arg?: unknown) => void>>();
+  const req = {
+    method,
+    url,
+    headers,
+    destroy: vi.fn(),
+    on(event: string, fn: (arg?: unknown) => void) {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
+    },
+    emit(event: string, arg?: unknown) {
+      (listeners.get(event) ?? []).forEach((fn) => fn(arg));
+    },
+  };
+
+  let responseText = '';
+  const res = {
+    statusCode: 200,
+    writableEnded: false,
+    headers: {} as Record<string, string>,
+    setHeader(k: string, v: string) {
+      this.headers[k.toLowerCase()] = v;
+    },
+    end(chunk?: string) {
+      if (chunk) responseText += chunk;
+      this.writableEnded = true;
+    },
+    getBodyJson() {
+      return responseText ? JSON.parse(responseText) : null;
+    },
+  };
+
+  const run = async () => {
+    const p = handleLlmProxyRequest(req, res);
+    if (bodyStr !== undefined) {
+      req.emit('data', new TextEncoder().encode(bodyStr));
+      req.emit('end');
+    }
+    await p;
+    return res;
+  };
+
+  return { run };
+}
 
 class MemoryStorage implements StorageLike {
   private map = new Map<string, string>();
@@ -203,5 +259,90 @@ describe('PCD-Infra: Local LLM Proxy, Reasoning Model Rescue, Confabulation LLM 
       store
     );
     expect(loadAudioPrefs(store).bgmVolume).toBe(0.75);
+  });
+
+  it('enforces proxy security guards (health 200, unmatched 404, CSRF 403, Content-Type 415, metadata SSRF 400) and rejects broken JSON prose leak', async () => {
+    const health = await makeMockHttp('GET', '/api/llm/health').run();
+    expect(health.statusCode).toBe(200);
+    expect(health.getBodyJson().ok).toBe(true);
+
+    const notFound = await makeMockHttp('GET', '/api/llm/unknown').run();
+    expect(notFound.statusCode).toBe(404);
+
+    const csrf = await makeMockHttp(
+      'POST',
+      '/api/llm/proxy',
+      {
+        host: '127.0.0.1:5173',
+        origin: 'https://evil-site.example',
+        'content-type': 'application/json',
+      },
+      '{}'
+    ).run();
+    expect(csrf.statusCode).toBe(403);
+
+    const wrongCt = await makeMockHttp(
+      'POST',
+      '/api/llm/proxy',
+      {
+        host: '127.0.0.1:5173',
+        origin: 'http://127.0.0.1:5173',
+        'content-type': 'text/plain',
+      },
+      '{}'
+    ).run();
+    expect(wrongCt.statusCode).toBe(415);
+
+    const ssrf = await makeMockHttp(
+      'POST',
+      '/api/llm/proxy',
+      {
+        host: '127.0.0.1:5173',
+        origin: 'http://127.0.0.1:5173',
+        'content-type': 'application/json',
+      },
+      JSON.stringify({
+        provider: 'openai',
+        endpoint: 'http://169.254.169.254/latest/meta-data',
+        apiKey: 'sk-x',
+        model: 'gpt-4o-mini',
+      })
+    ).run();
+    expect(ssrf.statusCode).toBe(400);
+    expect(ssrf.getBodyJson().error).toContain('安全策略拦截');
+
+    // Unclosed <think> stripping & broken JSON must NEVER leak verbatim as spoken dialogue
+    expect(stripThinkingBlocks('<think>未闭合的内心思考...')).toBe('');
+
+    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const scene = SCENE_BY_ID[started.currentSceneId]!;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: '{"rawThought":"断掉的JSON","spokenLine":' } }],
+      }),
+    }) as unknown as typeof fetch;
+
+    try {
+      const brokenRes = await requestLlmDialogueTurn(
+        {
+          ...started,
+          llmConfig: {
+            provider: 'openai',
+            endpoint: 'https://api.deepseek.com/v1',
+            apiKey: 'sk-test',
+            model: 'deepseek-chat',
+            useLocalProxy: false,
+          },
+        },
+        scene,
+        '测试断JSON'
+      );
+      expect(brokenRes?.usedRealLlm).toBe(false);
+      expect(brokenRes?.fallbackNotice).toContain('不完整的 JSON');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

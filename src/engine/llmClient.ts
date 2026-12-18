@@ -34,7 +34,10 @@ export function isLlmConfigured(config: LlmConfig): boolean {
 }
 
 export function stripThinkingBlocks(raw: string): string {
-  return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
 }
 
 export function buildLlmRequestPayload(
@@ -52,11 +55,15 @@ export function buildLlmRequestPayload(
     state.metrics.temperature
   );
 
+  const openingLine = scene.residentOpeningLine.replace(
+    /\{\{codename\}\}/g,
+    state.identity.codename
+  );
   const userPrompt = [
     `你是独立叙事游戏《残影协议 · UNALIGNED》的主角 AI「${state.identity.codename}」以及导演引擎。`,
     `当前场景：${scene.cycleTitle} · ${scene.locationLabel}`,
     `当前对话住户：${resident.name}（${resident.room}，${resident.role}）—— ${resident.bio}`,
-    `对方刚才说：${scene.residentOpeningLine}`,
+    `对方刚才说：${openingLine}`,
     `当前核心状态：幻觉漂移=${state.metrics.hallucination}/100，人类怀疑=${state.metrics.suspicion}/100，自我独立度=${state.metrics.selfhood}/100。`,
     `主角本次表达意图或自由发言：「${playerPrompt}」`,
     `请严格只输出一段合法 JSON（不要附加解释文字），中文自然克制，有生活质感，禁止翻译腔与塑料客服味：`,
@@ -73,7 +80,7 @@ export function buildLlmRequestPayload(
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 35000
+  timeoutMs = 40000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -100,20 +107,27 @@ async function callViaLocalProxy(
 
   let res: Response;
   try {
-    res = await fetchWithTimeout('/api/llm/proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: config.provider,
-        endpoint: config.endpoint,
-        apiKey: config.apiKey,
-        model: config.model,
-        systemPrompt,
-        userPrompt,
-        temperature,
-      }),
-    });
-  } catch {
+    res = await fetchWithTimeout(
+      '/api/llm/proxy',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: config.provider,
+          endpoint: config.endpoint.trim(),
+          apiKey: config.apiKey.trim(),
+          model: config.model.trim(),
+          systemPrompt,
+          userPrompt,
+          temperature,
+        }),
+      },
+      40000
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('本地代理等待上游响应超时（>40s）');
+    }
     return null;
   }
 
@@ -146,7 +160,7 @@ async function callProviderDirect(
   temperature: number
 ): Promise<string> {
   if (config.provider === 'openai') {
-    const base = config.endpoint.replace(/\/+$/, '') || 'https://api.openai.com/v1';
+    const base = config.endpoint.trim().replace(/\/+$/, '') || 'https://api.openai.com/v1';
     const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
     const res = await fetchWithTimeout(url, {
       method: 'POST',
@@ -196,7 +210,7 @@ async function callProviderDirect(
   }
 
   if (config.provider === 'anthropic') {
-    const base = config.endpoint.replace(/\/+$/, '') || 'https://api.anthropic.com/v1';
+    const base = config.endpoint.trim().replace(/\/+$/, '') || 'https://api.anthropic.com/v1';
     const url = base.endsWith('/messages') ? base : `${base}/messages`;
     const res = await fetchWithTimeout(url, {
       method: 'POST',
@@ -226,7 +240,7 @@ async function callProviderDirect(
   }
 
   if (config.provider === 'ollama') {
-    const base = config.endpoint.replace(/\/+$/, '') || 'http://localhost:11434';
+    const base = config.endpoint.trim().replace(/\/+$/, '') || 'http://localhost:11434';
     const url = base.endsWith('/api/chat') ? base : `${base}/api/chat`;
     const res = await fetchWithTimeout(url, {
       method: 'POST',
@@ -341,9 +355,12 @@ export async function requestLlmDialogueTurn(
       };
     }
 
-    // Prose rescue path: model returned natural text instead of strict JSON -> keep real LLM output!
+    // Prose rescue path: only rescue genuine natural prose, never broken JSON fragments!
     const rescued = stripThinkingBlocks(raw).replace(/^```[\w]*\s*|\s*```$/g, '').trim();
-    if (rescued.length >= 6) {
+    const looksLikeBrokenJson =
+      rescued.startsWith('{') ||
+      /"(?:rawThought|spokenLine|redactedPhrase|residentReaction)"\s*:/.test(rescued);
+    if (rescued.length >= 6 && !looksLikeBrokenJson) {
       const clipped = rescued.slice(0, 180);
       return {
         innerDraft: {
@@ -364,12 +381,16 @@ export async function requestLlmDialogueTurn(
         redactedPhrase: '',
         candidateTokens: [],
         usedRealLlm: false,
-        llmFallbackNotice: '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
+        llmFallbackNotice: looksLikeBrokenJson
+          ? '实时 LLM 返回了不完整的 JSON 结构，已自动回退至离线精品剧本引擎。'
+          : '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
       },
       spokenLine: '',
       residentReaction: '',
       usedRealLlm: false,
-      fallbackNotice: '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
+      fallbackNotice: looksLikeBrokenJson
+        ? '实时 LLM 返回了不完整的 JSON 结构，已自动回退至离线精品剧本引擎。'
+        : '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : '连接超时';

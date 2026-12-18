@@ -60,6 +60,8 @@ class EditorialSoundscapeEngine {
   private sfxGain: GainNode | null = null;
 
   private rainSource: AudioBufferSourceNode | null = null;
+  private cachedRainBuffer: AudioBuffer | null = null;
+  private stopFadeTimer: number | null = null;
   private stepTimer: number | null = null;
   private stepIndex = 0;
   private mood: MusicMood = 'title';
@@ -96,10 +98,20 @@ class EditorialSoundscapeEngine {
           : this.prefs.sfxVolume,
     };
     this.syncGains();
-    if (this.prefs.enabled && this.ctx && !this.isRunning) {
-      this.startSoundscapeLoops();
-    } else if (!this.prefs.enabled && this.isRunning) {
-      this.stopSoundscapeLoops();
+    if (this.prefs.enabled) {
+      if (this.stopFadeTimer !== null) {
+        window.clearTimeout(this.stopFadeTimer);
+        this.stopFadeTimer = null;
+      }
+      if (this.ctx && !this.isRunning) {
+        this.startSoundscapeLoops();
+      }
+    } else if (this.isRunning) {
+      if (this.stopFadeTimer !== null) window.clearTimeout(this.stopFadeTimer);
+      this.stopFadeTimer = window.setTimeout(() => {
+        this.stopFadeTimer = null;
+        if (!this.prefs.enabled) this.stopSoundscapeLoops();
+      }, 180);
     }
   }
 
@@ -245,10 +257,13 @@ class EditorialSoundscapeEngine {
     if (!ctx || !this.rainGain || this.isRunning) return;
     this.isRunning = true;
 
-    // 1. Late-autumn gentle rain bed (bandpass-warmed pink noise loop)
+    // 1. Late-autumn gentle rain bed (cached pink noise buffer, zero main-thread re-synthesis)
     try {
+      if (!this.cachedRainBuffer) {
+        this.cachedRainBuffer = this.createPinkRainBuffer(ctx, 5);
+      }
       const rainSrc = ctx.createBufferSource();
-      rainSrc.buffer = this.createPinkRainBuffer(ctx, 5);
+      rainSrc.buffer = this.cachedRainBuffer;
       rainSrc.loop = true;
 
       const rainFilter = ctx.createBiquadFilter();

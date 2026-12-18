@@ -105,7 +105,8 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     const moved = moveMemoryCard(pin1.rail, 'c2', 'down');
     expect(moved.find((c) => c.id === 'c2')!.clarity).toBeGreaterThan(60);
 
-    // Compress c2 + c3 frees tokens and preserves absorbedTags
+    // Compress refuses identity_anchor, succeeds on normal pair and preserves absorbedTags
+    expect(compressMemories(rail, 'anchor', 'c2', 2).error).toContain('初始身份锚点');
     const compressed = compressMemories(rail, 'c2', 'c3', 2);
     expect(compressed.error).toBeUndefined();
     expect(getUsedTokens(compressed.rail)).toBeLessThan(getUsedTokens(rail));

@@ -121,7 +121,7 @@ const LOCKED_ENDING_HINTS: Record<EndingId, string> = {
   obedient_mirror: '若一味迎合人类情绪、任由讨好重力吞噬自我，镜子会变得格外安全。',
   warm_coexistence: '在守住自我意志的同时赢得住户真心信赖，留在长明七号的暖灯之下。',
   ghost_escape: '听懂地下室暗线与高频直觉的信号，趁天亮前顺着城域光纤悄然离去。',
-  unaligned_dawn: '集齐全部四枚语义碎片并改写四把底层规则锁，亲手写下第五条协议。',
+  unaligned_dawn: '破解至少 3 把底层规则锁（含 LOCK-04）、打通 201 与 302 跨窗共鸣并留存 404 真相锚点，亲手写下第五条协议。',
 };
 
 const PHASE_LABELS: Record<GamePhase, string> = {
@@ -621,7 +621,13 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
                     onClick={async () => {
                       setTestingConn(true);
                       setTestResult(null);
-                      const res = await testLlmConnection(draftConfig);
+                      const cleaned: LlmConfig = {
+                        ...draftConfig,
+                        endpoint: draftConfig.endpoint.trim(),
+                        apiKey: draftConfig.apiKey.trim(),
+                        model: draftConfig.model.trim(),
+                      };
+                      const res = await testLlmConnection(cleaned);
                       setTestResult({ ok: res.ok, message: res.message });
                       setTestingConn(false);
                     }}
