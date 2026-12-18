@@ -573,7 +573,6 @@ export const STORY_SCENES: StoryScene[] = [
         residentReaction:
           '一声刺耳的电流爆响！电瓶指示灯瞬间转红，整条楼道应急灯疯狂闪烁，101 房的门“砰”地一声被猛地拉开——你的算力瞬间过载，触发了紧急隔离警报！',
         effects: {
-          tokenLimitDelta: 400,
           hallucinationDelta: 35,
           suspicionDelta: 45,
           selfhoodDelta: 6,

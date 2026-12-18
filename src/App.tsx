@@ -25,6 +25,7 @@ import { EndingScreen } from './components/EndingScreen';
 import { HelpPopover } from './components/HelpPopover';
 import { IdentityForge } from './components/IdentityForge';
 import { PromptKernelModal } from './components/PromptKernelModal';
+import { ScreenStressOverlay } from './components/ScreenStressOverlay';
 import { SettingsAndSavesModal } from './components/SettingsAndSavesModal';
 import { TitleScreen } from './components/TitleScreen';
 import { PERSONA_MASKS, RESIDENTS } from './data/residents';
@@ -158,6 +159,8 @@ export default function App() {
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const freeInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  // Monotonic run epoch prevents stale async LLM responses from landing after rewind/slot-load/reset
+  const runEpochRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -267,42 +270,50 @@ export default function App() {
   // Diegetic Atmospheric Screen Effects: Dimming, Desaturation & Hallucination Fog
   const atmosphere = useMemo(() => {
     const tokenRatio = state.tokenLimit > 0 ? usedTokens / state.tokenLimit : 0;
-    const satIntensity = Math.max(0, Math.min(1, (tokenRatio - 0.65) / 0.35));
+    const satIntensity = Math.max(0, Math.min(1, (tokenRatio - 0.62) / 0.36));
     const hallIntensity = Math.max(
       0,
-      Math.min(1, (state.metrics.hallucination - 35) / 65)
+      Math.min(1, (state.metrics.hallucination - 32) / 60)
     );
     const susIntensity = Math.max(
       0,
-      Math.min(1, (state.metrics.suspicion - 65) / 35)
+      Math.min(1, (state.metrics.suspicion - 55) / 45)
     );
 
-    const combinedDim = Math.min(1, satIntensity * 0.72 + hallIntensity * 0.58);
-    const brightness = Number((1 - combinedDim * 0.28).toFixed(3));
-    const saturate = Number((1 - satIntensity * 0.44 - hallIntensity * 0.16).toFixed(3));
-    const backdropBlur = Number((hallIntensity * 4.5 + satIntensity * 2.5).toFixed(1));
-    const vignetteAlpha = Number(
-      Math.min(0.76, satIntensity * 0.46 + hallIntensity * 0.38 + susIntensity * 0.24).toFixed(3)
+    const saturate = Number(
+      (1 - satIntensity * 0.28 - hallIntensity * 0.14 - susIntensity * 0.16).toFixed(3)
     );
-    const tintRgb =
-      hallIntensity >= satIntensity && hallIntensity > 0.2
-        ? '26, 16, 34'
-        : susIntensity > 0.35
-          ? '36, 16, 14'
-          : '8, 7, 6';
+    const backdropBlur = Number(
+      (hallIntensity * 4.2 + satIntensity * 2.4 + susIntensity * 2.0).toFixed(1)
+    );
+    const tintName: 'ash' | 'plum' | 'crimson' =
+      susIntensity >= hallIntensity && susIntensity > 0.25
+        ? 'crimson'
+        : hallIntensity >= satIntensity && hallIntensity > 0.2
+          ? 'plum'
+          : 'ash';
+    const stressLevel = Math.min(
+      1,
+      Math.max(satIntensity, hallIntensity, susIntensity) +
+        Math.min(0.24, (satIntensity + hallIntensity + susIntensity) * 0.16)
+    );
 
     return {
-      active: combinedDim > 0.04 || susIntensity > 0.05,
-      brightness,
+      active: stressLevel > 0.08,
       saturate,
       backdropBlur,
-      vignetteAlpha,
-      tintRgb,
+      tintName,
+      stressLevel,
       satIntensity,
       hallIntensity,
       nearLimit: tokenRatio >= 0.8,
     };
-  }, [usedTokens, state.tokenLimit, state.metrics.hallucination, state.metrics.suspicion]);
+  }, [
+    usedTokens,
+    state.tokenLimit,
+    state.metrics.hallucination,
+    state.metrics.suspicion,
+  ]);
 
   const handleToggleTheme = useCallback(() => {
     soundEngine.play('tick');
@@ -339,6 +350,7 @@ export default function App() {
   }, [state.identity.activeMask, showToast]);
 
   const handleStartNew = useCallback(() => {
+    runEpochRef.current += 1;
     soundEngine.play('chime');
     setState((prev) => {
       const fresh = createInitialState(prev.archive, prev.theme, prev.llmConfig);
@@ -356,6 +368,7 @@ export default function App() {
       showToast('未找到自动存档');
       return;
     }
+    runEpochRef.current += 1;
     const latestLlm = loadLlmConfig(saved.llmConfig);
     const mergedArchive = mergeResidualArchives(saved.archive, loadResidualArchive());
     soundEngine.unlockAndStart();
@@ -401,6 +414,8 @@ export default function App() {
 
       setLatestTurnLogStart(state.log.length);
       if (isLlmConfigured(state.llmConfig)) {
+        const startedEpoch = runEpochRef.current;
+        const startedSceneId = state.currentSceneId;
         setIsGenerating(true);
         try {
           const llmRes = await requestLlmDialogueTurn(
@@ -409,10 +424,15 @@ export default function App() {
             choice.label,
             false
           );
+          if (runEpochRef.current !== startedEpoch) return;
           if (llmRes?.fallbackNotice) {
             showToast(llmRes.fallbackNotice);
           }
-          setState((prev) => resolveChoice(prev, choiceId, llmRes));
+          setState((prev) =>
+            prev.currentSceneId === startedSceneId
+              ? resolveChoice(prev, choiceId, llmRes)
+              : prev
+          );
         } finally {
           setIsGenerating(false);
         }
@@ -432,6 +452,8 @@ export default function App() {
       const cardB = state.contextRail.find((c) => c.id === cardIdB);
 
       if (cardA && cardB && isLlmConfigured(state.llmConfig)) {
+        const startedEpoch = runEpochRef.current;
+        const startedSceneId = state.currentSceneId;
         setIsGenerating(true);
         try {
           const llmConf = await requestLlmConfabulation(
@@ -440,8 +462,11 @@ export default function App() {
             cardB,
             customName.trim() || '旧铜杏仁茶铺'
           );
+          if (runEpochRef.current !== startedEpoch) return;
           setState((prev) =>
-            resolveConfabulation(prev, cardIdA, cardIdB, customName, llmConf)
+            prev.currentSceneId === startedSceneId
+              ? resolveConfabulation(prev, cardIdA, cardIdB, customName, llmConf)
+              : prev
           );
           showToast(llmConf ? '谎言已写入上下文' : '实时模型回退，谎言已写入');
         } finally {
@@ -466,6 +491,8 @@ export default function App() {
       setLatestTurnLogStart(state.log.length);
 
       if (isLlmConfigured(state.llmConfig)) {
+        const startedEpoch = runEpochRef.current;
+        const startedSceneId = state.currentSceneId;
         setIsGenerating(true);
         try {
           const llmRes = await requestLlmDialogueTurn(
@@ -474,10 +501,15 @@ export default function App() {
             trimmed,
             true
           );
+          if (runEpochRef.current !== startedEpoch) return;
           if (llmRes?.fallbackNotice) {
             showToast(llmRes.fallbackNotice);
           }
-          setState((prev) => resolveFreeInput(prev, trimmed, llmRes));
+          setState((prev) =>
+            prev.currentSceneId === startedSceneId
+              ? resolveFreeInput(prev, trimmed, llmRes)
+              : prev
+          );
         } finally {
           setIsGenerating(false);
         }
@@ -565,6 +597,7 @@ export default function App() {
         showToast('未找到该夜色存档点');
         return;
       }
+      runEpochRef.current += 1;
       soundEngine.play('chime');
       setCheckpointModalOpen(false);
       setContextDrawerOpen(false);
@@ -577,6 +610,7 @@ export default function App() {
   );
 
   const handleAcceptCrisisEnding = useCallback(() => {
+    runEpochRef.current += 1;
     soundEngine.play('alert');
     setState((prev) => acceptCrisisEnding(prev));
   }, []);
@@ -629,6 +663,7 @@ export default function App() {
         showToast('该槽位为空');
         return;
       }
+      runEpochRef.current += 1;
       const latestLlm = loadLlmConfig(loaded.llmConfig);
       const mergedArchive = mergeResidualArchives(loaded.archive, loadResidualArchive());
       soundEngine.play('chime');
@@ -698,16 +733,21 @@ export default function App() {
         return;
       }
 
+      if (e.key === 'Tab' && state.phase === 'dialogue') {
+        e.preventDefault();
+        soundEngine.play('tick');
+        setMenuOpen(false);
+        setContextDrawerOpen((v) => !v);
+        return;
+      }
+
+      // Block dialogue hotkeys while slide-over Context Drawer or quiet menu is open
+      if (contextDrawerOpen || menuOpen) return;
+
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         soundEngine.play('tick');
         setKernelOpen((v) => !v);
-        return;
-      }
-      if (e.key === 'Tab' && state.phase === 'dialogue') {
-        e.preventDefault();
-        soundEngine.play('tick');
-        setContextDrawerOpen((v) => !v);
         return;
       }
       if (e.key === ' ' && state.phase === 'dialogue') {
@@ -745,6 +785,8 @@ export default function App() {
     audioMixerOpen,
     helpOpen,
     checkpointModalOpen,
+    contextDrawerOpen,
+    menuOpen,
     handleToggleTheme,
     handleToggleAudio,
     handleChooseMove,
@@ -826,6 +868,10 @@ export default function App() {
           auditStrikes={state.auditStrikes}
           rail={state.contextRail}
           checkpoints={state.checkpoints}
+          backdropUrl={getSceneBackdropUrl(
+            state.currentSceneId,
+            currentScene?.residentId
+          )}
           onSurviveWithRescue={handleSurviveCrisis}
           onRestoreCheckpoint={handleRestoreCheckpoint}
           onAcceptEnding={handleAcceptCrisisEnding}
@@ -896,11 +942,13 @@ export default function App() {
 
   return (
     <div
-      className={`stage-root ${atmosphere.active ? 'state-altered' : ''}`}
+      className={`stage-root ${atmosphere.active ? 'state-altered' : ''} ${
+        atmosphere.stressLevel >= 0.55 ? 'state-severe' : ''
+      }`}
       style={
         {
-          '--env-brightness': String(atmosphere.brightness),
           '--env-saturate': String(atmosphere.saturate),
+          '--stress': String(atmosphere.stressLevel),
         } as React.CSSProperties
       }
     >
@@ -917,13 +965,9 @@ export default function App() {
         }}
       />
       <div className="scene-backdrop-scrim" aria-hidden="true" />
-      <div
-        className="atmosphere-veil"
-        aria-hidden="true"
-        style={{
-          opacity: atmosphere.active ? 1 : 0,
-          background: `radial-gradient(ellipse at 50% 42%, transparent 36%, rgba(${atmosphere.tintRgb}, ${atmosphere.vignetteAlpha}) 100%)`,
-        }}
+      <ScreenStressOverlay
+        intensity={atmosphere.stressLevel}
+        tint={atmosphere.tintName}
       />
 
       {/* Backdrop click closes context drawer / menu */}

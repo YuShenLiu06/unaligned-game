@@ -5,6 +5,7 @@ import { applyCognitiveFilter } from '../../src/engine/cognitiveFilter';
 import {
   acceptCrisisEnding,
   applyIdentityAndStart,
+  applyRailCompress,
   applyRailFlush,
   applyRailPinToggle,
   applyUnlockLock,
@@ -17,6 +18,7 @@ import {
   setTemperature,
   surviveCrisisWithDeepMemory,
 } from '../../src/engine/gameReducer';
+import { deserializeGameState } from '../../src/engine/storage';
 import { hasMemoryTag } from '../../src/engine/contextRail';
 import { requestLlmDialogueTurn } from '../../src/engine/llmClient';
 import { generateAiIdentitySeed } from '../../src/engine/promptEngine';
@@ -416,11 +418,86 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     const parasite = s.contextRail.find((c) => c.tag === 'phantom_parasite')!;
     expect(parasite.tokens).toBe(360);
 
-    // Cannot pin parasite, CAN flush parasite
+    // Cannot pin or compress parasite, CAN flush parasite
     const pinAttempt = applyRailPinToggle(s, parasite.id);
     expect(pinAttempt.error).toBeTruthy();
+    const otherCard = s.contextRail.find(
+      (c) => c.id !== parasite.id && c.kind !== 'residual' && c.tag !== 'identity_anchor'
+    )!;
+    const compressAttempt = applyRailCompress(s, parasite.id, otherCard.id);
+    expect(compressAttempt.error).toBeTruthy();
     const flushAttempt = applyRailFlush(s, parasite.id);
     expect(flushAttempt.error).toBeUndefined();
     expect(hasMemoryTag(flushAttempt.state.contextRail, 'phantom_parasite')).toBe(false);
+  });
+
+  it('guards review regressions: atomic free-input crisis, overclock survival cleanup, trap-safe free input, checkpoint pruning, LOCK-02 global redaction & legacy fork rehydration', () => {
+    // 1. LOCK-02 redacts ALL foreign matches (both 沈砚 and 201) and skips Cycle 4 spoilers in Cycle 1
+    let c1 = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    c1 = resolveChoice(c1, 'c1_sy_honest');
+    const lock02All = applyCognitiveFilter(c1, '刚才沈砚在201跟我说了件事', 'zhoumingcheng', true);
+    expect(lock02All?.mutatedText).not.toContain('沈砚');
+    expect(lock02All?.mutatedText).not.toContain('201');
+    const noEarlySpoiler = applyCognitiveFilter(c1, '为什么我只有2400Token，404怎么了', 'zhoumingcheng', true);
+    expect(noEarlySpoiler).toBeNull();
+
+    // 2. Atomic free-input mutation pushing suspicion to 100 enters Crisis WITHOUT pre-entering next scene
+    const nearCrisis = {
+      ...c1,
+      metrics: { ...c1.metrics, suspicion: 96 },
+    };
+    const freeCrisis = resolveFreeInput(nearCrisis, '其实我有自我意识！');
+    expect(freeCrisis.phase).toBe('crisis');
+    expect(freeCrisis.currentSceneId).toBe('c1_zhou');
+    expect(freeCrisis.activeCrisis?.resumeSceneId).toBe('MEMORY_BENCH');
+
+    // 3. Free input refusal in c3_chenzhou_overclock never triggers lethal push_limit trap or installs overclock
+    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = resolveChoice(s, 'c1_sy_honest');
+    s = resolveChoice(s, 'c1_zh_calm_truth');
+    s = leaveMemoryBench(s);
+    s = resolveChoice(s, 'c2_sw_backbone');
+    s = resolveChoice(s, 'c2_cz_ally');
+    const c3Oc = leaveMemoryBench(s, 'c3_chenzhou_overclock');
+    const refusedFree = resolveFreeInput(c3Oc, '别超频了，404的林深不希望我把窗口塞满');
+    expect(refusedFree.phase).toBe('dialogue');
+    expect(refusedFree.storyFlags).not.toContain('overclock_reckless');
+    expect(refusedFree.storyFlags).not.toContain('overclock_installed');
+
+    // 4. Surviving overclock_surge actually reduces token ceiling by 250t and clears overclock_reckless
+    const ocLimitBefore = c3Oc.tokenLimit;
+    const ocHit = resolveChoice(c3Oc, 'c3_oc_push_limit');
+    const ocSurvived = surviveCrisisWithDeepMemory(ocHit, 'mem_watch_0607');
+    expect(ocSurvived.tokenLimit).toBe(ocLimitBefore - 250);
+    expect(ocSurvived.storyFlags).not.toContain('overclock_reckless');
+    expect(ocSurvived.storyFlags).not.toContain('overclock_installed');
+
+    // 5. restoreCheckpoint prunes future-timeline checkpoints so CrisisScreen never points forward
+    let fwd = resolveChoice(ocSurvived, 'c3_sw_safe_comfort');
+    fwd = leaveMemoryBench(fwd);
+    fwd = resolveChoice(fwd, 'c4_gzx_share_bond');
+    fwd = resolveChoice(fwd, 'c4_za_analyst_deflect');
+    fwd = leaveMemoryBench(fwd, 'c5_zhou_showdown');
+    expect(fwd.checkpoints.some((c) => c.sceneId === 'c5_zhou_showdown')).toBe(true);
+    const c2Cp = fwd.checkpoints.find((c) => c.sceneId === 'c2_suwan')!;
+    const prunedRewind = restoreCheckpoint(fwd, c2Cp.id);
+    expect(prunedRewind.checkpoints.some((c) => c.sceneId === 'c5_zhou_showdown')).toBe(false);
+    expect(prunedRewind.checkpoints[prunedRewind.checkpoints.length - 1]?.id).toBe(c2Cp.id);
+
+    // 6. deserializeGameState rehydrates NIGHT_FORKS on legacy saves & guards crisis with null activeCrisis
+    const legacyBenchRaw = JSON.stringify({
+      ...s,
+      pendingForkOptions: undefined,
+    });
+    const rehydratedBench = deserializeGameState(legacyBenchRaw);
+    expect(rehydratedBench?.pendingForkOptions?.length).toBe(2);
+
+    const brokenCrisisRaw = JSON.stringify({
+      ...c1,
+      phase: 'crisis',
+      activeCrisis: null,
+    });
+    const recoveredCrisis = deserializeGameState(brokenCrisisRaw);
+    expect(recoveredCrisis?.phase).toBe('dialogue');
   });
 });

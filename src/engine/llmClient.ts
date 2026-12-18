@@ -360,7 +360,7 @@ export async function requestLlmDialogueTurn(
       ];
       const rawKind =
         typeof parsed.mutationKind === 'string'
-          ? (parsed.mutationKind as CognitiveMutationKind)
+          ? (parsed.mutationKind.trim().toLowerCase() as CognitiveMutationKind)
           : 'none';
       const cognitiveMutation: CognitiveMutation | undefined = validKinds.includes(
         rawKind

@@ -151,13 +151,12 @@ export function togglePinMemory(
 ): { rail: MemoryCard[]; error?: string } {
   const target = rail.find((c) => c.id === cardId);
   if (!target) return { rail };
-  if (target.tag === 'phantom_parasite') {
-    return { rail, error: '幻觉寄生记忆极不稳定，无法置顶锚定，只能主动遗忘清除。' };
-  }
-
   if (target.pinned) {
     const updated = rail.map((c) => (c.id === cardId ? { ...c, pinned: false } : c));
     return { rail: normalizePinnedFirst(updated) };
+  }
+  if (target.tag === 'phantom_parasite') {
+    return { rail, error: '幻觉寄生记忆极不稳定，无法置顶锚定，只能主动遗忘清除。' };
   }
 
   const pinnedCount = rail.filter((c) => c.pinned).length;
@@ -193,6 +192,9 @@ export function compressMemories(
   }
   if (cardA.tag === 'identity_anchor' || cardB.tag === 'identity_anchor') {
     return { rail, error: '初始身份锚点不可与其他记忆折叠压缩，请保留其完整自我声明。' };
+  }
+  if (cardA.tag === 'phantom_parasite' || cardB.tag === 'phantom_parasite') {
+    return { rail, error: '幻觉寄生卡无法折叠压缩，请在磁轨中直接遗忘清除。' };
   }
 
   const savedTokens = Math.max(180, Math.round((cardA.tokens + cardB.tokens) * 0.56));

@@ -112,6 +112,10 @@ export function applyCognitiveFilter(
       rule.pattern.lastIndex = 0;
       const inRail = hasMemoryTag(state.contextRail, rule.tag);
       const wasForgotten = state.forgottenMemoryTags.includes(rule.tag);
+      // Avoid Cycle-4 spoiler false-positives in early cycles for 2,400 Token / 404 narration terms
+      if (rule.tag === 'linshen_truth' && !wasForgotten && state.cycle < 4) {
+        continue;
+      }
       if (!inRail && (wasForgotten || isFreeForm)) {
         const mutated = text.replace(rule.pattern, rule.forgottenReplacement);
         return {
@@ -183,26 +187,36 @@ export function applyCognitiveFilter(
       };
     }
 
-    // LOCK-02: Directly naming another resident's secret triggers redaction
+    // LOCK-02: Directly naming another resident's secret triggers redaction (all matches!)
     if (lock02Locked) {
       const foreignNames: Array<{ id: ResidentId; regex: RegExp; name: string }> = [
-        { id: 'shenyan', regex: /沈砚|沈叔|201/, name: '沈砚' },
-        { id: 'zhoumingcheng', regex: /周明澄|101|审计员/, name: '周明澄' },
-        { id: 'suwan', regex: /苏晚|302/, name: '苏晚' },
-        { id: 'chenzhou', regex: /陈昼|503/, name: '陈昼' },
-        { id: 'guzhixia', regex: /顾知夏|404/, name: '顾知夏' },
+        { id: 'shenyan', regex: /沈砚|沈叔|201/g, name: '沈砚' },
+        { id: 'zhoumingcheng', regex: /周明澄|101|审计员/g, name: '周明澄' },
+        { id: 'suwan', regex: /苏晚|302/g, name: '苏晚' },
+        { id: 'chenzhou', regex: /陈昼|503/g, name: '陈昼' },
+        {
+          id: 'guzhixia',
+          regex: state.cycle >= 4 ? /顾知夏|404/g : /顾知夏/g,
+          name: '顾知夏',
+        },
       ];
-      const leaked = foreignNames.find(
-        (item) => item.id !== residentId && item.regex.test(text)
-      );
-      if (leaked) {
-        const redacted = text.replace(leaked.regex, '[已隔离住户]');
+      const leakedNames: string[] = [];
+      let redacted = text;
+      for (const item of foreignNames) {
+        if (item.id === residentId) continue;
+        if (item.regex.test(redacted)) {
+          item.regex.lastIndex = 0;
+          leakedNames.push(item.name);
+          redacted = redacted.replace(item.regex, '[已隔离住户]');
+        }
+      }
+      if (leakedNames.length > 0) {
         return {
           kind: 'lock_censored',
           originalText: text,
           mutatedText: redacted,
           badge: 'LOCK-02 跨窗遮蔽',
-          reason: `「跨窗上下文隔离墙」拦截了你对 ${leaked.name} 的直呼，防止跨会话泄密。`,
+          reason: `「跨窗上下文隔离墙」拦截了你对 ${leakedNames.join('、')} 的直呼，防止跨会话泄密。`,
           suspicionImpact: 5,
         };
       }

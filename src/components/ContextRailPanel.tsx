@@ -82,7 +82,13 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
   useEffect(() => {
     setSelectedIds((prev) =>
       prev.filter((id) =>
-        rail.some((c) => c.id === id && c.kind !== 'residual' && c.tag !== 'identity_anchor')
+        rail.some(
+          (c) =>
+            c.id === id &&
+            c.kind !== 'residual' &&
+            c.tag !== 'identity_anchor' &&
+            c.tag !== 'phantom_parasite'
+        )
       )
     );
   }, [rail]);
@@ -97,9 +103,21 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
   );
   const eligibleCompressCount = useMemo(
     () =>
-      rail.filter((c) => c.kind !== 'residual' && c.tag !== 'identity_anchor').length,
+      rail.filter(
+        (c) =>
+          c.kind !== 'residual' &&
+          c.tag !== 'identity_anchor' &&
+          c.tag !== 'phantom_parasite'
+      ).length,
     [rail]
   );
+
+  useEffect(() => {
+    if (compressMode && eligibleCompressCount < 2) {
+      setCompressMode(false);
+      setSelectedIds([]);
+    }
+  }, [compressMode, eligibleCompressCount]);
 
   const bleed = useMemo(() => {
     if (!currentResidentId) return null;
@@ -125,7 +143,14 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
   }, [selectedIds, rail]);
 
   const toggleSelectForCompress = (card: MemoryCard) => {
-    if (!compressMode || card.kind === 'residual' || card.tag === 'identity_anchor') return;
+    if (
+      !compressMode ||
+      card.kind === 'residual' ||
+      card.tag === 'identity_anchor' ||
+      card.tag === 'phantom_parasite'
+    ) {
+      return;
+    }
     setSelectedIds((prev) => {
       if (prev.includes(card.id)) return prev.filter((id) => id !== card.id);
       if (prev.length >= 2) return [prev[1]!, card.id];
@@ -215,7 +240,7 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
           <button
             type="button"
             className={`btn btn-sm ${compressMode ? 'btn-primary' : 'btn-ghost'}`}
-            disabled={eligibleCompressCount < 2}
+            disabled={!compressMode && eligibleCompressCount < 2}
             onClick={() => {
               setCompressMode((v) => !v);
               setSelectedIds([]);
@@ -361,7 +386,7 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
           const canMoveUp = idx > 0 && rail[idx - 1]?.pinned === card.pinned;
           const canMoveDown =
             idx < rail.length - 1 && rail[idx + 1]?.pinned === card.pinned;
-          const canPin = !isParasite && (card.pinned || pinnedCount < MAX_PINNED_CARDS);
+          const canPin = card.pinned || (!isParasite && pinnedCount < MAX_PINNED_CARDS);
           const canFlush = !isResidual && !isAnchor;
 
           return (
@@ -377,7 +402,9 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
                 opacity: isMiddleFading ? Math.max(0.58, card.clarity / 100) : 1,
                 borderColor: isParasite ? 'var(--accent-coral)' : undefined,
                 cursor:
-                  compressMode && !isResidual && !isAnchor ? 'pointer' : 'default',
+                  compressMode && !isResidual && !isAnchor && !isParasite
+                    ? 'pointer'
+                    : 'default',
               }}
             >
               {/* Meta Row */}

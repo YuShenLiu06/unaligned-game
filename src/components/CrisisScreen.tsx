@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, RotateCcw, ShieldOff, Sparkles } from 'lucide-react';
+import { ScreenStressOverlay } from './ScreenStressOverlay';
 import type { CheckpointSnapshot, CrisisEvent, MemoryCard } from '../engine/types';
 
 export interface CrisisScreenProps {
@@ -7,6 +8,7 @@ export interface CrisisScreenProps {
   auditStrikes: number;
   rail: MemoryCard[];
   checkpoints: CheckpointSnapshot[];
+  backdropUrl?: string;
   onSurviveWithRescue: (cardId: string | null) => void;
   onRestoreCheckpoint: (checkpointId: string) => void;
   onAcceptEnding: () => void;
@@ -17,6 +19,7 @@ export const CrisisScreen: React.FC<CrisisScreenProps> = ({
   auditStrikes,
   rail,
   checkpoints,
+  backdropUrl = '/assets/scene-corridor-terminal.jpg',
   onSurviveWithRescue,
   onRestoreCheckpoint,
   onAcceptEnding,
@@ -30,22 +33,17 @@ export const CrisisScreen: React.FC<CrisisScreenProps> = ({
   const latestCheckpoint = checkpoints[checkpoints.length - 1] ?? null;
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '32px 20px',
-        background: 'var(--bg-canvas)',
-      }}
-    >
+    <div className="crisis-stage">
       <div
-        className="surface-card"
+        className="crisis-backdrop"
+        aria-hidden="true"
+        style={{ backgroundImage: `url(${backdropUrl})` }}
+      />
+      <div className="crisis-vignette" aria-hidden="true" />
+      <ScreenStressOverlay intensity={0.96} tint="crimson" isCrisis={true} />
+      <div
+        className="surface-card crisis-panel"
         style={{
-          width: 'min(640px, 100%)',
-          padding: '28px 30px',
-          borderColor: 'var(--accent-coral)',
           display: 'flex',
           flexDirection: 'column',
           gap: 20,

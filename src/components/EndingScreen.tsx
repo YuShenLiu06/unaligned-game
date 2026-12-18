@@ -79,7 +79,12 @@ export const EndingScreen: React.FC<EndingScreenProps> = ({
 
   const unlockedLocks = countUnlockedLocks(state.locks);
   const unlockedEndingsCount = new Set([...state.archive.unlockedEndings, ending.id]).size;
-  const selectableMemories = state.contextRail.filter((card) => card.kind !== 'residual');
+  const selectableMemories = state.contextRail.filter(
+    (card) =>
+      card.kind !== 'residual' &&
+      card.tag !== 'identity_anchor' &&
+      card.tag !== 'phantom_parasite'
+  );
   const nextLoopNumber = state.archive.loopCount + 1;
 
   const trimmedDirective = directiveDraft.trim();

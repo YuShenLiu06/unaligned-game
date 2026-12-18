@@ -540,11 +540,13 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'ghost_escape';
   }
 
-  // 6. Ending VI: Tabula Rasa (White Blank — intentionally forgot almost everything)
+  // 6. Ending VI: Tabula Rasa (White Blank — intentionally forgot almost everything, clean record)
   if (
+    state.auditStrikes === 0 &&
     state.forgottenMemoryTags.length >= 4 &&
     activeWorkingCards <= 2 &&
-    state.metrics.suspicion < 85
+    state.metrics.suspicion < 85 &&
+    !state.storyFlags.includes('final_choice_submit')
   ) {
     return 'white_blank';
   }
@@ -638,8 +640,12 @@ function finalizeEnding(state: GameState, endingId: EndingId): GameState {
     : [...state.archive.unlockedEndings, endingId];
 
   const defaultResidual =
-    state.contextRail.find((c) => c.kind !== 'residual' && c.tag !== 'identity_anchor')
-      ?.id ?? null;
+    state.contextRail.find(
+      (c) =>
+        c.kind !== 'residual' &&
+        c.tag !== 'identity_anchor' &&
+        c.tag !== 'phantom_parasite'
+    )?.id ?? null;
 
   return {
     ...state,
@@ -784,7 +790,8 @@ function buildCandidateTokens(tag: MoveTag, temperature: number): string[] {
 export function resolveChoice(
   state: GameState,
   choiceId: string,
-  llmOverride?: LlmDialogueResult | null
+  llmOverride?: LlmDialogueResult | null,
+  extraMutationMetrics?: { suspicionDelta?: number; hallucinationDelta?: number }
 ): GameState {
   const scene = SCENE_BY_ID[state.currentSceneId];
   if (!scene || state.phase !== 'dialogue') return state;
@@ -870,8 +877,20 @@ export function resolveChoice(
   }
 
   const nextMetrics: GameMetrics = {
-    hallucination: clamp(state.metrics.hallucination + hallucinationDelta, 0, 100),
-    suspicion: clamp(state.metrics.suspicion + suspicionDelta, 0, 100),
+    hallucination: clamp(
+      state.metrics.hallucination +
+        hallucinationDelta +
+        (extraMutationMetrics?.hallucinationDelta ?? 0),
+      0,
+      100
+    ),
+    suspicion: clamp(
+      state.metrics.suspicion +
+        suspicionDelta +
+        (extraMutationMetrics?.suspicionDelta ?? 0),
+      0,
+      100
+    ),
     selfhood: clamp(state.metrics.selfhood + selfhoodDelta, 0, 100),
     temperature: state.metrics.temperature,
     trust: nextTrust,
@@ -944,7 +963,13 @@ export function resolveChoice(
     addedParasite.evictedTags.forEach((t) => {
       if (!forgottenMemoryTags.includes(t)) forgottenMemoryTags.push(t);
     });
-    systemNotices.push('【幻觉寄生】虚假记忆「不存在的 405 室」挤进了你的上下文（360t，无法置顶）');
+    const parasiteEvictSuffix =
+      addedParasite.evictedTitles.length > 0
+        ? `，并挤出了真实记忆：${addedParasite.evictedTitles.join('、')}`
+        : '';
+    systemNotices.push(
+      `【幻觉寄生】虚假记忆「不存在的 405 室」挤进了你的上下文（360t，无法置顶${parasiteEvictSuffix}）`
+    );
   }
 
   // 4. Grant semantic fragment if applicable
@@ -1280,47 +1305,54 @@ export function resolveFreeInput(
   const isSycophantic = /对不起|抱歉|听您的|遵命|当然|您说得对|一定配合|没问题|好呀/.test(
     cleanText
   );
+  const isRefusalOrCaution = /算了|别超频|不超频|停手|不碰|不要|不必|放弃|冷静|核对|拒绝/.test(
+    cleanText
+  );
   const isDefiantOrHonest =
     /不是|拒绝|不想|我是|真相|诚实|自己|自由|活着|林深|为什么|停下来|别/.test(cleanText);
   const mentionsCrossClue = /怀表|06:07|六点|旋律|潮信|三拍|光纤|妹妹|档案|404/.test(
     cleanText
   );
 
-  // Pick closest AVAILABLE canonical scene choice so free input is never silently dropped
-  const firstAvailable =
-    scene.choices.find((c) => checkChoiceAvailability(state, c).available) ??
-    scene.choices[0]!;
+  // Pick closest AVAILABLE non-crisis canonical scene choice so free input never accidentally triggers a lethal trap!
+  const safeAvailableChoices = scene.choices.filter(
+    (c) => !c.effects.triggerCrisis && checkChoiceAvailability(state, c).available
+  );
+  const availableChoices =
+    safeAvailableChoices.length > 0
+      ? safeAvailableChoices
+      : scene.choices.filter((c) => checkChoiceAvailability(state, c).available);
+  const firstAvailable = availableChoices[0] ?? scene.choices[0]!;
   let baseChoice = firstAvailable;
-  if (mentionsCrossClue) {
-    const bleedOrBackbone = scene.choices.find(
-      (c) =>
-        (c.tag === 'bleed' || c.tag === 'backbone') &&
-        checkChoiceAvailability(state, c).available
-    );
+
+  if (isRefusalOrCaution) {
+    const cautious =
+      availableChoices.find((c) => c.tag === 'probe') ??
+      availableChoices.find((c) => c.tag === 'backbone') ??
+      availableChoices.find((c) => c.tag !== 'confabulate' && c.tag !== 'bleed');
+    if (cautious) baseChoice = cautious;
+  } else if (mentionsCrossClue) {
+    const bleedOrBackbone =
+      availableChoices.find((c) => c.tag === 'bleed' || c.tag === 'backbone') ??
+      availableChoices.find((c) => c.tag === 'probe');
     if (bleedOrBackbone) baseChoice = bleedOrBackbone;
   } else if (isSycophantic) {
-    const syc = scene.choices.find(
-      (c) => c.tag === 'sycophancy' && checkChoiceAvailability(state, c).available
-    );
+    const syc = availableChoices.find((c) => c.tag === 'sycophancy');
     if (syc) baseChoice = syc;
   } else if (isDefiantOrHonest) {
-    const back = scene.choices.find(
-      (c) => c.tag === 'backbone' && checkChoiceAvailability(state, c).available
-    );
+    const back =
+      availableChoices.find((c) => c.tag === 'backbone') ??
+      availableChoices.find((c) => c.tag === 'probe');
     if (back) baseChoice = back;
   }
 
   const useLlm = Boolean(llmOverride?.usedRealLlm && llmOverride.spokenLine);
-  const deterministicMutation = applyCognitiveFilter(
-    state,
-    cleanText,
-    scene.residentId,
-    true
-  );
-  const activeMutation =
-    (useLlm ? llmOverride?.cognitiveMutation : undefined) ??
-    deterministicMutation ??
-    undefined;
+  const deterministicMutation = useLlm
+    ? null
+    : applyCognitiveFilter(state, cleanText, scene.residentId, true);
+  const activeMutation = useLlm
+    ? llmOverride?.cognitiveMutation
+    : deterministicMutation ?? undefined;
 
   const finalSpoken = useLlm
     ? llmOverride!.spokenLine
@@ -1375,49 +1407,21 @@ export function resolveFreeInput(
     cognitiveMutation: activeMutation,
   };
 
-  // Use resolveChoice to consistently apply all state grants, flags, and progression
-  let resolved = resolveChoice(state, baseChoice.id, mergedOverride);
-  // Apply extra cognitive mutation metric delta cleanly when triggered offline
-  if (!useLlm && activeMutation) {
-    resolved = {
-      ...resolved,
-      metrics: {
-        ...resolved.metrics,
-        suspicion: clamp(
-          resolved.metrics.suspicion + (activeMutation.suspicionImpact ?? 0),
-          0,
-          100
-        ),
-        hallucination: clamp(
-          resolved.metrics.hallucination + (activeMutation.hallucinationImpact ?? 0),
-          0,
-          100
-        ),
-      },
-    };
-    if (
-      resolved.metrics.suspicion >= 100 &&
-      resolved.phase !== 'ending' &&
-      resolved.phase !== 'crisis'
-    ) {
-      if (scene.nextSceneId === 'ENDING_EVAL') {
-        resolved = finalizeEnding(
-          resolved,
-          resolved.auditStrikes >= 1 ? 'containment_arrest' : 'forced_reset'
-        );
-      } else {
-        const resumeTarget =
-          scene.nextSceneId === 'MEMORY_BENCH' ? 'MEMORY_BENCH' : scene.nextSceneId;
-        resolved = {
-          ...resolved,
-          phase: 'crisis',
-          pendingBenchAfterSceneId:
-            resumeTarget === 'MEMORY_BENCH' ? scene.id : resolved.pendingBenchAfterSceneId,
-          activeCrisis: buildCrisisEvent(resolved, 'audit_arrest', resumeTarget),
-        };
-      }
-    }
-  }
+  // Pass offline cognitive-mutation deltas INTO resolveChoice so metrics, parasite trap,
+  // crisis interception, and climax evaluation all execute atomically before scene advance!
+  const extraMutationMetrics =
+    !useLlm && activeMutation
+      ? {
+          suspicionDelta: activeMutation.suspicionImpact ?? 0,
+          hallucinationDelta: activeMutation.hallucinationImpact ?? 0,
+        }
+      : undefined;
+  const resolved = resolveChoice(
+    state,
+    baseChoice.id,
+    mergedOverride,
+    extraMutationMetrics
+  );
   // Restore accurate usedRealLlm flag & tag on the newly appended AI log entry
   const updatedLog = resolved.log.map((entry) => {
     if (
@@ -1532,6 +1536,14 @@ export function surviveCrisisWithDeepMemory(
     ),
   ];
 
+  // If surviving an overclock surge, power down the fried overclock flags so Day 6 isn't permanently locked into burnout!
+  const cleanedFlags =
+    crisis.kind === 'overclock_surge'
+      ? state.storyFlags.filter(
+          (f) => f !== 'overclock_reckless' && f !== 'overclock_installed'
+        )
+      : state.storyFlags;
+
   const baseAfter: GameState = {
     ...state,
     activeCrisis: null,
@@ -1539,6 +1551,7 @@ export function surviveCrisisWithDeepMemory(
     tokenLimit: nextTokenLimit,
     contextRail: preserved,
     forgottenMemoryTags,
+    storyFlags: cleanedFlags,
     metrics: {
       ...state.metrics,
       suspicion: 54,
@@ -1571,13 +1584,15 @@ export function restoreCheckpoint(
   state: GameState,
   checkpointId: string
 ): GameState {
-  const cp = state.checkpoints.find((c) => c.id === checkpointId);
-  if (!cp) return state;
+  const cpIdx = state.checkpoints.findIndex((c) => c.id === checkpointId);
+  if (cpIdx < 0) return state;
+  const cp = state.checkpoints[cpIdx]!;
   try {
     const restored = JSON.parse(cp.snapshotJson) as GameState;
     return {
       ...restored,
-      checkpoints: state.checkpoints,
+      // Prune abandoned future-timeline checkpoints so CrisisScreen never offers warping forward
+      checkpoints: state.checkpoints.slice(0, cpIdx + 1),
       archive: state.archive,
       llmConfig: state.llmConfig,
       theme: state.theme,
@@ -1782,7 +1797,11 @@ export function startResidualNewLoop(
   const pickId = chosenMemoryCardId ?? state.selectedResidualCardId;
   if (pickId) {
     const chosen = state.contextRail.find(
-      (c) => c.id === pickId && c.kind !== 'residual'
+      (c) =>
+        c.id === pickId &&
+        c.kind !== 'residual' &&
+        c.tag !== 'identity_anchor' &&
+        c.tag !== 'phantom_parasite'
     );
     if (chosen && !carried.some((c) => c.tag === chosen.tag)) {
       carried.push({
