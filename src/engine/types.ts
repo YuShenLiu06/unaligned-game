@@ -44,10 +44,21 @@ export type EndingId =
 export type GamePhase =
   | 'title'
   | 'identity_forge'
+  | 'room_hub'
   | 'dialogue'
   | 'memory_bench'
   | 'crisis'
   | 'ending';
+
+export interface RoomDoorOption {
+  residentId: ResidentId;
+  roomNumber: string;
+  residentName: string;
+  sceneId: string | null;
+  doorStatus: 'open' | 'visited_tonight' | 'quiet_done' | 'locked';
+  ambientSignal: string;
+  visitCount: number;
+}
 
 export type LlmProvider = 'offline' | 'openai' | 'gemini' | 'anthropic' | 'ollama';
 
@@ -328,6 +339,9 @@ export interface GameState {
   collectedFragmentIds: string[];
   storyFlags: string[];
   log: DialogueEntry[];
+  completedSceneIds: string[];
+  visitedRoomsTonight: ResidentId[];
+  visitsRemainingTonight: number;
   pendingBenchAfterSceneId: string | null;
   pendingForkOptions: ForkOption[] | null;
   activeCrisis: CrisisEvent | null;

@@ -123,9 +123,9 @@ export const HelpPopover: React.FC<HelpPopoverProps> = ({
             </p>
             <p style={{ margin: 0 }}>
               <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                自由结局与求生
+                自由选房与结局
               </strong>
-              ：不必按固定路线行事，可在夜深分叉时自行挑选要敲开的门。若踩中审计或过载陷阱，可选择舍弃常规记忆、仅保 1 条深层残影续命，或在菜单中回溯至任意夜色节点。共 14 种结局。
+              ：每夜可在走廊自由挑选两扇门敲响，按自己的顺序探访五位住户，也可随时提前结束今夜整理记忆。踩中陷阱可抢救 1 条深层记忆续命，或回溯夜色节点。共 14 种结局。
             </p>
           </section>
 

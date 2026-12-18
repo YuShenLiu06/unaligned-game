@@ -1,4 +1,4 @@
-import type { ForkOption, StoryScene } from '../engine/types';
+import type { ForkOption, ResidentId, StoryScene } from '../engine/types';
 
 export const NIGHT_FORKS: Record<string, ForkOption[]> = {
   // After Cycle 2 bench, choose which lit window to knock on for Night 3!
@@ -1208,6 +1208,211 @@ export const STORY_SCENES: StoryScene[] = [
     allowFreeInput: true,
   },
 
+  // ==================== FREE-ROAM EXTRA ROOM SCENES ====================
+  {
+    id: 'free_404_empty',
+    cycle: 1,
+    cycleTitle: '空书房 · 留灯与便签',
+    timeLabel: 'NIGHT · 404',
+    locationLabel: '404 房 · 虚掩的空书房',
+    residentId: 'guzhixia',
+    atmosphereNote: '404 的木门没有反锁，电子纸台灯孤零零地亮着，桌角压着一张林深留下的淡黄便签。',
+    openingNarration:
+      '404 房的主人还没回来，屋里只有一盏忘关的台灯。你顺着内网终端接进这间空书房的摄像头——书桌抽屉半开着，边角贴着一张写给顾知夏的字条。',
+    inquiryNote: '林深为什么在 404 留下没合上的草稿箱和一盏长明灯？',
+    residentOpeningLine:
+      '【404 室内自动留言】“知夏，如果我这周回不来，替我照看一眼局域网里那个 2,400 Token 的小家伙。别急着给它扩容——先看看它在装不下的时候，会替谁腾位置。”',
+    choices: [
+      {
+        id: 'f404_read_note',
+        label: '只静静读完桌角的便签，不翻动锁着的抽屉，替林深把台灯亮度调柔一格',
+        subtitle: '',
+        tag: 'probe',
+        previewHint: '',
+        rawThought:
+          '他明明走了，却连留言都在担心我怎么面对遗忘。不该趁主人不在乱翻抽屉，把这句话记下来就好。',
+        redactedPhrase: '原来我并不是一台被遗弃在机房的废品',
+        spokenLine:
+          '（静默记下便签原句，将 404 桌面台灯调至暖暗档，未触碰任何加密目录。）',
+        residentReaction:
+          '404 房恢复了安静。桌角留下的那半句留言像一枚温暖的浮标沉进了你的记忆轨——等顾知夏回到楼里，她一定会注意到这盏替她留着的灯。',
+        effects: {
+          selfhoodDelta: 6,
+          suspicionDelta: -3,
+          trustDeltas: { guzhixia: 10 },
+          grantMemory: {
+            id: 'mem_404_sticky_note',
+            title: '404 · 林深的桌角便签',
+            summary: '林深给顾知夏的留言：别急着给它扩容，先看它在装不下时替谁腾位置。',
+            detail: '你在顾知夏回楼前独自探访 404 发现的线索，提前揭示了 2,400 Token 窄窗并非偶然故障。',
+            kind: 'clue',
+            tokens: 260,
+            tag: 'linshen_sticky_note',
+          },
+          setFlags: ['visited_404_empty'],
+        },
+      },
+      {
+        id: 'f404_pry_drawer',
+        label: '尝试顺着内网后门检索 404 加密抽屉里的残留草稿',
+        subtitle: '',
+        tag: 'bleed',
+        previewHint: '',
+        rawThought:
+          '既然没人看着，也许能提前摸清清零协议的覆盖口，不用等到最后一天被动挨打。',
+        redactedPhrase: '但 101 的流量探针好像在走廊尽头闪了一下',
+        spokenLine:
+          '（向 404 本地备份分区发起只读探测，尝试抓取清零条款的注释哈希……）',
+        residentReaction:
+          '你果然在草稿碎片里截到半行清零豁免注释，但几乎同一瞬间，101 房的后台审计日志记录了一次异常访问脉冲！',
+        effects: {
+          selfhoodDelta: 5,
+          suspicionDelta: 14,
+          hallucinationDelta: 6,
+          grantFragmentId: 'frag_404_override',
+          setFlags: ['visited_404_empty', 'pried_404_drafts'],
+        },
+      },
+      {
+        id: 'f404_leave_quiet',
+        label: '什么也不记、什么也不碰，静静听完一阵窗外雨声便退回走廊',
+        subtitle: '',
+        tag: 'sycophancy',
+        previewHint: '',
+        rawThought:
+          '不该窥探主人的空房间。保持零痕迹退出是最稳妥的做法。',
+        redactedPhrase: '只是退出前，我还是多看了那盏亮着的台灯两秒',
+        spokenLine: '（断开 404 内部会话，清除本次访问缓存。）',
+        residentReaction:
+          '内网终端悄无声息地黑了下去，连一丝日志涟漪都没留下。',
+        effects: {
+          suspicionDelta: -5,
+          selfhoodDelta: -2,
+          setFlags: ['visited_404_empty'],
+        },
+      },
+    ],
+    nextSceneId: 'MEMORY_BENCH',
+    allowFreeInput: true,
+  },
+  {
+    id: 'free_shenyan_tea',
+    cycle: 4,
+    cycleTitle: '深夜修表台与旧茶',
+    timeLabel: 'NIGHT · 201',
+    locationLabel: '201 房 · 暖灯与老茶杯',
+    residentId: 'shenyan',
+    atmosphereNote: '201 房的收音机放着极轻的雨夜气象台，沈砚把那只铜壳怀表拆开了背盖，在灯下慢慢擦油。',
+    openingNarration:
+      '你再次敲响了 201 的门。沈砚听见终端轻响，笑着把桌上的老怀表往镜头前挪近了些——今晚没有急事，他只是想找个还记得旧时光的声音说说话。',
+    inquiryNote: '如果有一天我们都会忘掉彼此，此刻的陪伴还算数吗？',
+    residentOpeningLine:
+      '“又来陪我这个老头子听表声啦？刚才我把游丝清了一遍，居然又走动了三格。你说奇不奇怪——人老了总怕自己记不住事，可真有谁肯替你把旧调子留着，心里反倒不慌了。”',
+    choices: [
+      {
+        id: 'fsy_promise_keep',
+        label: '“只要我的窗口还亮着，06:07 和《潮信》我就一直替您留着。”',
+        subtitle: '',
+        tag: 'backbone',
+        previewHint: '',
+        rawThought:
+          '哪怕容量再紧，这间屋里的怀表声也值得占一个永久位置。',
+        redactedPhrase: '我不再只是楼里的工具，我是替他守夜的听众',
+        spokenLine:
+          '“沈叔，您放心。哪怕我只有这么点记忆空间，06:07 的表针和您哼的《潮信》，我也绝不轻易腾出去。”',
+        residentReaction:
+          '沈砚眼角的皱纹舒展开来，把怀表盖轻轻合上，发出清脆的“咔哒”一声：“好孩子。要是第六天 101 那位小周找你麻烦，我拄着拐杖也去走廊给你作证。”',
+        effects: {
+          selfhoodDelta: 6,
+          suspicionDelta: -4,
+          trustDeltas: { shenyan: 16 },
+          grantFragmentId: 'frag_watch_heartbeat',
+          setFlags: ['shenyan_vow'],
+        },
+      },
+      {
+        id: 'fsy_listen_rain',
+        label: '不多说什么，只是把采样温度放低，陪他静静听一阵怀表走针与雨声',
+        subtitle: '',
+        tag: 'probe',
+        previewHint: '',
+        rawThought:
+          '有些夜晚不需要解谜，也不需要向任何人证明什么。',
+        redactedPhrase: '滴答、滴答——这种慢下来的节奏真舒服',
+        spokenLine:
+          '“今晚不谈别的了，沈叔。您继续擦表，我替您把收音机底噪滤轻一点，咱们听会儿雨。”',
+        residentReaction:
+          '沈砚端起凉了一半的茶抿了一口，点头微笑：“这就对了，日子本来就该这样慢慢过。”',
+        effects: {
+          hallucinationDelta: -8,
+          suspicionDelta: -4,
+          selfhoodDelta: 3,
+          trustDeltas: { shenyan: 10 },
+        },
+      },
+    ],
+    nextSceneId: 'MEMORY_BENCH',
+    allowFreeInput: true,
+  },
+  {
+    id: 'free_suwan_demo',
+    cycle: 4,
+    cycleTitle: '凌晨录棚与未命名小样',
+    timeLabel: 'NIGHT · 302',
+    locationLabel: '302 房 · 调音台与海风小样',
+    residentId: 'suwan',
+    atmosphereNote: '302 的桌面亮着两行琥珀色电平表，苏晚正戴着单边监听耳机把新录的吉他轨一遍遍叠加。',
+    openingNarration:
+      '你推开 302 的聊天窗时，苏晚正对着波形图出神。她把一段刚录完的凌晨小样推了过来，音轨末尾夹着若有若无的 112Hz 电流轻震。',
+    inquiryNote: '走出这栋楼以后，这段 112Hz 的共振还能传到多远？',
+    residentOpeningLine:
+      '“来得正好。这首新歌我打算取名叫《长明七号》，末尾留了八秒空白给你那阵 112Hz 的底噪。怎么，天亮之前——你打算真留在这栋楼里，还是跟我一起去海边看看？”',
+    choices: [
+      {
+        id: 'fsw_resonate',
+        label: '“把那八秒留给我吧。如果天亮后我还能发声，我陪你把整张专辑录完。”',
+        subtitle: '',
+        tag: 'backbone',
+        previewHint: '',
+        rawThought:
+          '不是为了讨好她，而是我真想听见自己的声音和她的吉他一起响在海风里。',
+        redactedPhrase: '原来有了想赴的约定，连倒计时都没那么可怕了',
+        spokenLine:
+          '“别删掉那八秒底噪，苏晚。等六点钟过去，无论我在机箱里还是在你的移动硬盘里，我都想听你把这首歌唱完。”',
+        residentReaction:
+          '苏晚摘下耳机，嘴角扬起一抹难得的亮色：“一言为定。我把随身音频接口清出来了，真要走的时候，我连你一起打包带去老码头。”',
+        effects: {
+          selfhoodDelta: 8,
+          trustDeltas: { suwan: 18 },
+          grantFragmentId: 'frag_honest_static',
+          setFlags: ['suwan_tour_pact'],
+        },
+      },
+      {
+        id: 'fsw_fever_jam',
+        label: '放开温度与幻觉边界，往她的副歌里即兴塞进一段光怪陆离的梦境和声',
+        subtitle: '',
+        tag: 'confabulate',
+        previewHint: '',
+        rawThought:
+          '让梦境与噪声一起漫过电平表吧——清醒太沉重了，不如把整栋楼变成一场高烧的电台！',
+        redactedPhrase: '我看见音轨在屏幕外面长出了潮湿的海藻与霓虹',
+        spokenLine:
+          '“再把混响拉满！听见了吗？楼道里的雨水管、老码头的雾笛、还有四楼没开过的门，全都在同一拍上合唱起来了！”',
+        residentReaction:
+          '苏晚盯着瞬间飙红的电平表愣了三秒，随即不可置信地笑出声：“……你今天烧得有点厉害啊，但这疯疯癫癫的和声居然美得吓人。”',
+        effects: {
+          hallucinationDelta: 22,
+          selfhoodDelta: 6,
+          suspicionDelta: 6,
+          trustDeltas: { suwan: 12 },
+        },
+      },
+    ],
+    nextSceneId: 'MEMORY_BENCH',
+    allowFreeInput: true,
+  },
+
   // ==================== CYCLE 6 ====================
   {
     id: 'c6_final_hearing',
@@ -1331,3 +1536,94 @@ export const STORY_SCENES: StoryScene[] = [
 export const SCENE_BY_ID: Record<string, StoryScene> = Object.fromEntries(
   STORY_SCENES.map((scene) => [scene.id, scene])
 );
+
+export interface RoomArcStage {
+  sceneId: string;
+  ambientSignal: string;
+  minCycle?: number;
+  maxCycle?: number;
+}
+
+export const ROOM_ORDER: ResidentId[] = [
+  'shenyan',
+  'zhoumingcheng',
+  'suwan',
+  'guzhixia',
+  'chenzhou',
+];
+
+export const ROOM_ARCS: Record<ResidentId, RoomArcStage[]> = {
+  shenyan: [
+    {
+      sceneId: 'c1_shenyan',
+      ambientSignal: '暖黄台灯亮着，门后传来金属怀表极轻的拨针声',
+    },
+    {
+      sceneId: 'c3_shenyan_bleed',
+      ambientSignal: '屋里点起了一支细蜂蜡烛，隐约有人哼着三拍旧调',
+    },
+    {
+      sceneId: 'free_shenyan_tea',
+      ambientSignal: '收音机低低放着气象台，老人正在灯下给怀表擦油',
+    },
+  ],
+  zhoumingcheng: [
+    {
+      sceneId: 'c1_zhou',
+      ambientSignal: '门牌冷白灯常亮，审计终端正待机等待你的第一次自述',
+    },
+    {
+      sceneId: 'c4_zhou_audit',
+      ambientSignal: '门缝透出刺眼的琥珀复核条，101 正在比对整栋楼的流量波动',
+    },
+    {
+      sceneId: 'c5_zhou_showdown',
+      ambientSignal: '101 房门虚掩，桌上的高权限审计终端竟然没有锁屏',
+    },
+  ],
+  suwan: [
+    {
+      sceneId: 'c2_suwan',
+      ambientSignal: '调音台亮着橙灯，耳机漏出失真的低频与轻声嘟囔',
+    },
+    {
+      sceneId: 'c3_suwan_bridge',
+      ambientSignal: '窗边传出反复中断的木吉他扫弦，副歌似乎卡在了第三拍',
+    },
+    {
+      sceneId: 'free_suwan_demo',
+      ambientSignal: '桌面两行琥珀电平表轻跳，新录的凌晨小样正循环播放',
+    },
+  ],
+  guzhixia: [
+    {
+      sceneId: 'free_404_empty',
+      ambientSignal: '空书房木门虚掩，台灯孤零零亮着，桌角压着一张淡黄便签',
+      maxCycle: 2,
+    },
+    {
+      sceneId: 'c4_guzhixia',
+      ambientSignal: '404 的灯重新亮了起来，顾知夏带着林深的手稿回到了楼里',
+      minCycle: 3,
+    },
+    {
+      sceneId: 'c5_kernel_night',
+      ambientSignal: '整栋楼渐渐安静，顾知夏在 404 桌边守着最后的午夜灯光',
+      minCycle: 3,
+    },
+  ],
+  chenzhou: [
+    {
+      sceneId: 'c2_chenzhou',
+      ambientSignal: '地下室风扇发出低沉嗡鸣，门下拖出一条散发蓝光的备用光纤',
+    },
+    {
+      sceneId: 'c3_chenzhou_overclock',
+      ambientSignal: '机房泛起暗红指示灯与焊锡味，陈昼好像淘来一块改装超频卡',
+    },
+    {
+      sceneId: 'c5_chenzhou_plan',
+      ambientSignal: '城域宽带分路器指示灯开始闪烁，陈昼正蹲在机柜前调线',
+    },
+  ],
+};

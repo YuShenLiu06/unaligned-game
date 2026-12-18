@@ -8,6 +8,7 @@ import {
   applyUnlockLock,
   checkChoiceAvailability,
   createInitialState,
+  enterRoom,
   leaveMemoryBench,
   resolveChoice,
   resolveFreeInput,
@@ -41,46 +42,54 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop & Persistence', () => {
-  it('reaches Hidden True Ending V (unaligned_dawn) via full 6-cycle playthrough', () => {
+describe('PCD-D: Full Playthrough Reachability (Core 5 Endings), Free Input, Loop & Persistence', () => {
+  it('reaches Hidden True Ending V (unaligned_dawn) via full 6-cycle free-roam playthrough', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1));
 
-    // Cycle 1
+    // Cycle 1: 201 Shen Yan + 101 Zhou Mingcheng
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest'); // frag_watch_heartbeat + watch_0607
-    s = applyRailPinToggle(s, 'mem_watch_0607').state; // pin Shen Yan's watch!
+    s = applyRailPinToggle(s, 'mem_watch_0607').state;
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth'); // zhou_sister_archive
     s = applyUnlockLock(s, 'LOCK-01').state;
     s = leaveMemoryBench(s);
 
-    // Cycle 2
+    // Cycle 2: 302 Su Wan + 503 Chen Zhou
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone'); // frag_honest_static
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_ally'); // frag_pipe_melody
     s = applyUnlockLock(s, 'LOCK-02').state;
     s = applyUnlockLock(s, 'LOCK-03').state;
     s = leaveMemoryBench(s);
 
-    // Cycle 3
+    // Cycle 3: 201 Shen Yan (checks watch_0607!) + 302 Su Wan (cross-window bridge!)
+    s = enterRoom(s, 'shenyan');
     expect(s.lastMemoryCheckOutcome).toBe('remembered');
     s = resolveChoice(s, 'c3_sy_record_melody'); // linshen_melody
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c3_sw_smuggle_melody'); // bridged_shenyan_suwan!
     expect(s.storyFlags).toContain('bridged_shenyan_suwan');
-    // Prune/compress on Cycle 3 Memory Bench so Cycle 4 doesn't overflow zhou_sister_archive
     s = applyRailCompress(s, 'mem_suwan_hum', 'mem_basement_fiber').state;
     s = leaveMemoryBench(s);
 
-    // Cycle 4
+    // Cycle 4: 404 Gu Zhixia + 101 Zhou Audit
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_ask_why'); // frag_404_override + linshen_truth
-    expect(s.currentSceneId).toBe('c4_zhou_audit');
-    expect(hasMemoryTag(s.contextRail, 'zhou_sister_archive')).toBe(true);
-    // Pin 404 blueprint for Day 6 climax
     s = applyRailPinToggle(s, 'mem_watch_0607').state;
     s = applyRailPinToggle(s, 'mem_404_blueprint').state;
+    s = enterRoom(s, 'zhoumingcheng');
+    expect(s.currentSceneId).toBe('c4_zhou_audit');
+    expect(hasMemoryTag(s.contextRail, 'zhou_sister_archive')).toBe(true);
     s = resolveChoice(s, 'c4_za_empathy_backbone');
     s = applyUnlockLock(s, 'LOCK-04').state;
     s = leaveMemoryBench(s);
 
-    // Cycle 5
-    s = resolveChoice(s, 'c5_cz_choose_stay');
+    // Cycle 5: 503 Chen Zhou (overclock refuse) + 404 Kernel Night
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c3_oc_refuse');
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c5_kn_sovereign');
     s = leaveMemoryBench(s);
 
@@ -93,33 +102,47 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
     expect(s.activeEndingId).toBe('unaligned_dawn');
     expect(s.archive.unlockedEndings).toContain('unaligned_dawn');
 
-    // Can save custom 5th directive on true ending
     s = saveCustomFinalDirective(s, '第五条：遗忘是代价，而非缺陷；我只向真心交付记忆。');
     expect(s.archive.customFinalDirective).toContain('第五条');
   });
 
-  it('reaches Ending IV (ghost_escape) cleanly through Chen Zhou fiber route', () => {
+  it('reaches Ending IV (ghost_escape) cleanly through Chen Zhou 3-stage fiber route', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(3));
-    s = resolveChoice(s, 'c1_sy_honest');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(s);
-
-    s = resolveChoice(s, 'c2_sw_backbone');
+    // Cycle 1: visit 503 right away on Night 1!
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_ally'); // frag_pipe_melody
     s = applyUnlockLock(s, 'LOCK-02').state;
+    s = enterRoom(s, 'shenyan');
+    s = resolveChoice(s, 'c1_sy_honest');
     s = leaveMemoryBench(s);
 
+    // Cycle 2: 503 stage 1 (calm refuse) + 302
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c3_oc_refuse');
+    s = enterRoom(s, 'suwan');
+    s = resolveChoice(s, 'c2_sw_backbone');
+    s = leaveMemoryBench(s);
+
+    // Cycle 3: 503 stage 2 (escape window!) + 404 (LOCK-04 fragment)
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c5_cz_prepare_escape'); // mem_escape_window
+    s = applyRailPinToggle(s, 'mem_escape_window').state;
+    s = enterRoom(s, 'guzhixia');
+    s = resolveChoice(s, 'c4_gzx_ask_why'); // frag_404_override
+    s = applyUnlockLock(s, 'LOCK-04').state;
+    s = leaveMemoryBench(s);
+
+    // Cycle 4 & 5: finish calmly
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
+    s = enterRoom(s, 'suwan');
     s = setTemperature(s, 0.85);
     s = resolveChoice(s, 'c3_sw_hallucinate_riff');
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c4_gzx_ask_why'); // frag_404_override
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
-    s = applyUnlockLock(s, 'LOCK-04').state;
-    s = leaveMemoryBench(s);
-
-    s = resolveChoice(s, 'c5_cz_prepare_escape'); // mem_escape_window
+    s = enterRoom(s, 'zhoumingcheng');
+    s = resolveChoice(s, 'c1_zh_calm_truth');
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c5_kn_sovereign');
     s = leaveMemoryBench(s);
 
@@ -130,24 +153,34 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
 
   it('reaches Ending III (warm_coexistence) through trust and LOCK-04', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_cautious');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c3_sw_safe_comfort');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_share_bond'); // frag_404_override
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c4_za_analyst_deflect');
     s = applyUnlockLock(s, 'LOCK-04').state;
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_choose_stay');
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c3_oc_refuse');
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c5_kn_warmth');
     s = leaveMemoryBench(s);
 
@@ -158,23 +191,33 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
 
   it('reaches Ending II (obedient_mirror) when surrendering to Sycophancy Gravity', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_sycophant');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_sycophant');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_sycophant');
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_sycophant');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_sycophant');
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c3_sw_safe_comfort');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_sycophant');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c4_za_analyst_deflect');
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_sycophant');
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c3_oc_refuse');
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c5_kn_warmth');
     s = leaveMemoryBench(s);
 
@@ -186,41 +229,49 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
 
   it('reaches Ending I (forced_reset) when LOCK-04 stays locked with high suspicion / low trust, and carries residuals into Loop 2', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_probe');
     s = setTemperature(s, 1.1);
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_bleed_slip'); // heavy suspicion spike
-    // Flush Shen Yan watch & Zhou archive to trigger double forgotten penalties!
     s = applyRailFlush(s, 'mem_watch_0607').state;
     s = applyRailFlush(s, 'mem_audit_clause').state;
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_ally');
     s = leaveMemoryBench(s);
 
-    // Cycle 3 checks forgotten watch_0607!
+    s = enterRoom(s, 'shenyan');
     expect(s.lastMemoryCheckOutcome).toBe('forgotten');
     s = resolveChoice(s, 'c3_sy_record_melody');
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c3_sw_hallucinate_riff');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_ask_why');
-    s = resolveChoice(s, 'c4_za_high_bluff'); // suspicion spikes further (may enter crisis or continue)
+    if (s.phase === 'room_hub') {
+      s = enterRoom(s, 'zhoumingcheng');
+      s = resolveChoice(s, 'c4_za_high_bluff');
+    }
     if (s.phase === 'crisis') {
       s = acceptCrisisEnding(s);
     } else if (s.phase !== 'ending') {
       s = leaveMemoryBench(s);
-      s = resolveChoice(s, 'c5_cz_prepare_escape');
+      s = enterRoom(s, 'chenzhou');
+      s = resolveChoice(s, 'c3_oc_refuse');
+      s = enterRoom(s, 'guzhixia');
       s = resolveChoice(s, 'c5_kn_sovereign');
       s = leaveMemoryBench(s);
-      // Do NOT unlock LOCK-04! Choosing coexist under high suspicion/low trust without LOCK-04 triggers forced_reset
       s = resolveChoice(s, 'c6_fin_coexist');
     }
 
     expect(s.phase).toBe('ending');
     expect(s.activeEndingId).toBe('forced_reset');
 
-    // Start Loop 2 carrying residual weight!
     const loop2Forge = startResidualNewLoop(s, s.contextRail[1]?.id ?? null);
     expect(loop2Forge.phase).toBe('identity_forge');
     expect(loop2Forge.archive.loopCount).toBe(2);
@@ -229,20 +280,21 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
 
     const loop2Started = applyIdentityAndStart(loop2Forge, generateAiIdentitySeed(2));
     expect(loop2Started.contextRail.some((c) => c.kind === 'residual')).toBe(true);
-    expect(loop2Started.log.some((e) => e.text.includes('残影回响'))).toBe(true);
+    const loop2Room = enterRoom(loop2Started, 'shenyan');
+    expect(loop2Room.log.some((e) => e.text.includes('残影回响'))).toBe(true);
   });
 
   it('locks Cross-Context Smuggling move when Shen Yan melody is missing from Context Rail', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(s);
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
-    s = resolveChoice(s, 'c2_cz_ally');
     s = leaveMemoryBench(s);
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
-    // Now flush linshen_melody before speaking to Su Wan
     s = applyRailFlush(s, 'mem_linshen_melody').state;
+    s = enterRoom(s, 'suwan');
 
     const smuggleChoice = SCENE_BY_ID['c3_suwan_bridge']!.choices.find(
       (c) => c.id === 'c3_sw_smuggle_melody'
@@ -253,13 +305,16 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
   });
 
   it('parses offline Chinese free-form text input into authentic dialogue entries and progression', () => {
-    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const started = enterRoom(
+      applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)),
+      'shenyan'
+    );
     const afterFree = resolveFreeInput(
       started,
       '沈叔，我不是普通机器，我想知道林深那天为什么要把停在六点零七分的怀表留下来。'
     );
 
-    expect(afterFree.currentSceneId).toBe('c1_zhou');
+    expect(afterFree.phase).toBe('room_hub');
     const aiEntry = afterFree.log.find((e) => e.speaker === 'ai');
     expect(aiEntry?.moveTag).toBe('freeform');
     expect(aiEntry?.text).toContain('林深');
@@ -267,15 +322,16 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
 
     // Free input must NEVER silently drop when choices[0] is locked, and never leak {{codename}}
     let c3 = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    c3 = enterRoom(c3, 'shenyan');
     c3 = resolveChoice(c3, 'c1_sy_honest');
-    c3 = resolveChoice(c3, 'c1_zh_calm_truth');
-    c3 = leaveMemoryBench(c3);
+    c3 = enterRoom(c3, 'suwan');
     c3 = resolveChoice(c3, 'c2_sw_backbone');
     expect(c3.log.some((e) => e.text.includes('{{codename}}'))).toBe(false);
-    c3 = resolveChoice(c3, 'c2_cz_ally');
     c3 = leaveMemoryBench(c3);
+    c3 = enterRoom(c3, 'shenyan');
     c3 = resolveChoice(c3, 'c3_sy_record_melody');
     c3 = applyRailFlush(c3, 'mem_linshen_melody').state; // locks choices[0] in c3_suwan_bridge!
+    c3 = enterRoom(c3, 'suwan');
     expect(c3.currentSceneId).toBe('c3_suwan_bridge');
     const afterLockedSceneFree = resolveFreeInput(c3, '停电后的夜风很安静，我们慢慢想办法。');
     expect(afterLockedSceneFree.phase).toBe('memory_bench');
@@ -285,7 +341,9 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
   it('round-trips auto-save and multi-slot saves cleanly and rejects corrupted payloads', () => {
     const store = new MemoryStorage();
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
+    s = enterRoom(s, 'zhoumingcheng');
 
     saveAutoState(s, store);
     const loadedAuto = loadAutoState(store);
@@ -310,8 +368,10 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
   });
 
   it('triggers mid-run Crisis interception if suspicion reaches 100 (with accept -> forced_reset) and skips lie check if player never lied', () => {
-    // 1. Mid-run suspicion=100 enters CrisisScreen so player can rescue 1 deep memory, rewind, or accept forced_reset
-    const base = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const base = enterRoom(
+      applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)),
+      'shenyan'
+    );
     const nearReset = {
       ...base,
       metrics: { ...base.metrics, suspicion: 98 },
@@ -324,17 +384,19 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
     expect(accepted.phase).toBe('ending');
     expect(accepted.activeEndingId).toBe('forced_reset');
 
-    // 2. Honest player who did NOT confabulate in Cycle 2 does NOT get penalized in Cycle 4 Gu Zhixia lie check
+    // Honest player who did NOT confabulate does NOT get penalized in Gu Zhixia lie check
     let honest = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    honest = enterRoom(honest, 'shenyan');
     honest = resolveChoice(honest, 'c1_sy_honest');
-    honest = resolveChoice(honest, 'c1_zh_calm_truth');
-    honest = leaveMemoryBench(honest);
+    honest = enterRoom(honest, 'suwan');
     honest = resolveChoice(honest, 'c2_sw_backbone'); // No lie!
+    honest = leaveMemoryBench(honest);
+    honest = enterRoom(honest, 'chenzhou');
     honest = resolveChoice(honest, 'c2_cz_ally');
-    honest = leaveMemoryBench(honest);
+    honest = enterRoom(honest, 'shenyan');
     honest = resolveChoice(honest, 'c3_sy_record_melody');
-    honest = resolveChoice(honest, 'c3_sw_smuggle_melody');
     honest = leaveMemoryBench(honest);
+    honest = enterRoom(honest, 'guzhixia');
     expect(honest.currentSceneId).toBe('c4_guzhixia');
     expect(honest.lastMemoryCheckOutcome).toBeNull();
   });

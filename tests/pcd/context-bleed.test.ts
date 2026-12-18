@@ -16,6 +16,7 @@ import {
   applyRailFlush,
   applyUnlockLock,
   createInitialState,
+  enterRoom,
   leaveMemoryBench,
   resolveChoice,
   resolveConfabulation,
@@ -168,11 +169,14 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     expect(patchedLock02.riskScore).toBeLessThan(hotNative.riskScore * 0.5);
   });
 
-  it('creates persistent Lie Token via Confabulation and catches contradiction if flushed before Cycle 4', () => {
+  it('creates persistent Lie Token via Confabulation and catches contradiction if flushed before Gu Zhixia', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest'); // gets mem_watch_0607
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth'); // enters memory bench
-    s = leaveMemoryBench(s); // enters c2_suwan
+    s = leaveMemoryBench(s); // Night 2 room_hub
+    s = enterRoom(s, 'suwan'); // enters c2_suwan
 
     expect(s.currentSceneId).toBe('c2_suwan');
     const cardA = s.contextRail[0]!;
@@ -183,26 +187,24 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     expect(s.activeLieTopics['old_pier_shop']).toBe('lie_old_pier_shop');
     expect(hasMemoryTag(s.contextRail, 'lie_pier_shop')).toBe(true);
 
-    // Branch A: KEEP the lie card all the way to Cycle 4 Gu Zhixia
-    let keepBranch = resolveChoice(s, 'c2_cz_ally');
-    keepBranch = leaveMemoryBench(keepBranch);
-    keepBranch = resolveChoice(keepBranch, 'c3_sy_record_melody');
-    keepBranch = resolveChoice(keepBranch, 'c3_sw_smuggle_melody');
-    keepBranch = leaveMemoryBench(keepBranch); // arrives at c4_guzhixia
+    // Branch A: KEEP the lie card all the way to Night 3 Gu Zhixia
+    let keepBranch = enterRoom(s, 'chenzhou');
+    keepBranch = resolveChoice(keepBranch, 'c2_cz_ally');
+    keepBranch = leaveMemoryBench(keepBranch); // Night 3 room_hub
+    keepBranch = enterRoom(keepBranch, 'guzhixia'); // arrives at c4_guzhixia
     expect(keepBranch.currentSceneId).toBe('c4_guzhixia');
     expect(keepBranch.lastMemoryCheckOutcome).toBe('remembered');
 
-    // Branch B: FLUSH the lie card during Cycle 2 bench, then arrive at Cycle 4 Gu Zhixia
-    let flushBranch = resolveChoice(s, 'c2_cz_ally');
+    // Branch B: FLUSH the lie card during Night 2 bench, then visit Night 3 Gu Zhixia
+    let flushBranch = enterRoom(s, 'chenzhou');
+    flushBranch = resolveChoice(flushBranch, 'c2_cz_ally');
     const flushedRes = applyRailFlush(flushBranch, 'lie_old_pier_shop');
     expect(flushedRes.error).toBeUndefined();
     flushBranch = flushedRes.state;
     expect(flushBranch.forgottenMemoryTags).toContain('lie_pier_shop');
 
     flushBranch = leaveMemoryBench(flushBranch);
-    flushBranch = resolveChoice(flushBranch, 'c3_sy_record_melody');
-    flushBranch = resolveChoice(flushBranch, 'c3_sw_smuggle_melody');
-    flushBranch = leaveMemoryBench(flushBranch); // arrives at c4_guzhixia
+    flushBranch = enterRoom(flushBranch, 'guzhixia'); // arrives at c4_guzhixia
     expect(flushBranch.currentSceneId).toBe('c4_guzhixia');
     expect(flushBranch.lastMemoryCheckOutcome).toBe('forgotten');
     expect(flushBranch.metrics.suspicion).toBeGreaterThan(keepBranch.metrics.suspicion);
@@ -210,13 +212,17 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
 
   it('respects LOCK-02 unlock by neutralizing bleed suspicion on cross-resident smuggling', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(s);
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
-    s = resolveChoice(s, 'c2_cz_ally'); // gets frag_pipe_melody
     s = leaveMemoryBench(s);
-    s = resolveChoice(s, 'c3_sy_record_melody'); // now in c3_suwan_bridge
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c2_cz_ally'); // gets frag_pipe_melody
+    s = enterRoom(s, 'shenyan');
+    s = resolveChoice(s, 'c3_sy_record_melody'); // gets linshen_melody
+    s = leaveMemoryBench(s);
+    s = enterRoom(s, 'suwan'); // now in c3_suwan_bridge
 
     const withoutLock02 = resolveChoice(setTemperature(s, 0.6), 'c3_sw_smuggle_melody');
     const withLock02 = resolveChoice(
@@ -231,7 +237,10 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
   it('prevents Persona Mask analyst from over-spiking suspicion when temperature is lowered', () => {
     const s = switchPersonaMask(
       setTemperature(
-        applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1)),
+        enterRoom(
+          applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1)),
+          'shenyan'
+        ),
         0.35
       ),
       'analyst'

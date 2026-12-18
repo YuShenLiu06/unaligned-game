@@ -1,0 +1,166 @@
+import React from 'react';
+import { ChevronRight, Moon } from 'lucide-react';
+import { RESIDENTS } from '../data/residents';
+import type { ResidentId, RoomDoorOption } from '../engine/types';
+
+export interface RoomHubPanelProps {
+  cycle: number;
+  visitsRemaining: number;
+  doors: RoomDoorOption[];
+  onEnterRoom: (residentId: ResidentId) => void;
+  onEndNightEarly: () => void;
+}
+
+const STATUS_TEXT: Record<Exclude<RoomDoorOption['doorStatus'], 'open'>, string> = {
+  visited_tonight: '今晚已访',
+  locked: '暂未回楼',
+  quiet_done: '已熄灯',
+};
+
+export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
+  cycle,
+  visitsRemaining,
+  doors,
+  onEnterRoom,
+  onEndNightEarly,
+}) => {
+  return (
+    <div
+      className="surface-card"
+      style={{
+        padding: '18px 20px',
+        background: 'var(--bg-surface)',
+        backdropFilter: 'blur(12px)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+      }}
+      aria-label="长明七号房间选择"
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <span className="serif" style={{ fontSize: '0.98rem', fontWeight: 600 }}>
+          第 {cycle} 夜 · 敲响哪一扇门
+        </span>
+        <span className="mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+          今晚剩余 {visitsRemaining} 次拜访
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {doors.map((door, idx) => {
+          const resident = RESIDENTS[door.residentId];
+          const isOpen = door.doorStatus === 'open' && visitsRemaining > 0;
+          return (
+            <button
+              key={door.residentId}
+              type="button"
+              disabled={!isOpen}
+              onClick={() => onEnterRoom(door.residentId)}
+              className="room-door-card"
+            >
+              <span className="keycap">{idx + 1}</span>
+              <div
+                className="resident-portrait-frame"
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 8,
+                  opacity: isOpen ? 1 : 0.45,
+                }}
+              >
+                <img src={resident.avatarPath} alt={door.residentName} />
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 2,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      color: isOpen ? 'var(--accent-amber)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {door.roomNumber}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '0.9rem',
+                      fontWeight: 500,
+                      color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {door.residentName}
+                  </span>
+                  {door.doorStatus !== 'open' && (
+                    <span
+                      className="mono"
+                      style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}
+                    >
+                      · {STATUS_TEXT[door.doorStatus]}
+                    </span>
+                  )}
+                </div>
+                <span
+                  style={{
+                    fontSize: '0.78rem',
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {door.ambientSignal}
+                </span>
+              </div>
+
+              {isOpen && (
+                <ChevronRight
+                  size={16}
+                  color="var(--text-muted)"
+                  style={{ flexShrink: 0, alignSelf: 'center' }}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          paddingTop: 6,
+          borderTop: '1px solid var(--border-subtle)',
+        }}
+      >
+        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+          敲门前可按 Tab 整理记忆，或直接收尾今夜
+        </span>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onEndNightEarly}
+        >
+          <Moon size={13} />
+          <span>结束今夜 · 整理记忆</span>
+        </button>
+      </div>
+    </div>
+  );
+};

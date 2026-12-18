@@ -814,6 +814,30 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+/* Free-roam apartment corridor door row */
+.room-door-card {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.room-door-card:hover:not(:disabled) {
+  border-color: var(--accent-amber);
+  background: var(--bg-elevated);
+}
+
+.room-door-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .keycap {
   font-family: var(--font-mono);
   font-size: 0.72rem;

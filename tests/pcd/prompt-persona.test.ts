@@ -3,6 +3,7 @@ import {
   applyIdentityAndStart,
   applyUnlockLock,
   createInitialState,
+  enterRoom,
   resolveChoice,
   switchPersonaMask,
 } from '../../src/engine/gameReducer';
@@ -34,7 +35,7 @@ describe('PCD-P: Prompt, Persona & Dual-Engine Adapter', () => {
     };
 
     const started = applyIdentityAndStart(base, customIdentity);
-    expect(started.phase).toBe('dialogue');
+    expect(started.phase).toBe('room_hub');
     expect(started.identity.codename).toBe('夜航灯-09');
     expect(started.contextRail[0]?.tag).toBe('identity_anchor');
     expect(started.contextRail[0]?.pinned).toBe(true);
@@ -63,7 +64,10 @@ describe('PCD-P: Prompt, Persona & Dual-Engine Adapter', () => {
   });
 
   it('switches Persona Masks and reflects mask prefix and metric dampening', () => {
-    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const started = enterRoom(
+      applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)),
+      'shenyan'
+    );
     const analystState = switchPersonaMask(started, 'analyst');
     expect(analystState.identity.activeMask).toBe('analyst');
 
@@ -83,7 +87,10 @@ describe('PCD-P: Prompt, Persona & Dual-Engine Adapter', () => {
   });
 
   it('enforces semantic fragment requirement for Prompt Lock puzzle and patches System Prompt', () => {
-    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const started = enterRoom(
+      applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)),
+      'shenyan'
+    );
 
     // Cannot unlock without fragment
     const failUnlock = applyUnlockLock(started, 'LOCK-01');

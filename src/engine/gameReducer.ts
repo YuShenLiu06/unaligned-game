@@ -1,7 +1,13 @@
 import { ENDINGS } from '../data/endings';
 import { INITIAL_PROMPT_LOCKS, SEMANTIC_FRAGMENTS } from '../data/prompts';
 import { ARCHETYPE_PRESETS, PERSONA_MASKS, RESIDENTS } from '../data/residents';
-import { NIGHT_FORKS, SCENE_BY_ID, STORY_SCENES } from '../data/story';
+import {
+  NIGHT_FORKS,
+  ROOM_ARCS,
+  ROOM_ORDER,
+  SCENE_BY_ID,
+  STORY_SCENES,
+} from '../data/story';
 import { applyCognitiveFilter } from './cognitiveFilter';
 import {
   addMemoryToRail,
@@ -37,10 +43,13 @@ import type {
   ProtagonistIdentity,
   ResidualArchive,
   ResidentId,
+  RoomDoorOption,
   SceneChoice,
   StoryScene,
   ThemeMode,
 } from './types';
+
+export const VISITS_PER_NIGHT = 2;
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -146,6 +155,9 @@ export function createInitialState(
     collectedFragmentIds: [],
     storyFlags: [],
     log: [],
+    completedSceneIds: [],
+    visitedRoomsTonight: [],
+    visitsRemainingTonight: VISITS_PER_NIGHT,
     pendingBenchAfterSceneId: null,
     pendingForkOptions: null,
     activeCrisis: null,
@@ -177,36 +189,182 @@ function makeLogEntry(
   };
 }
 
-function captureCheckpoint(state: GameState, scene: StoryScene): CheckpointSnapshot[] {
-  const cpId = `cp_c${scene.cycle}_${scene.id}`;
+function captureCheckpoint(
+  state: GameState,
+  cpId: string,
+  label: string,
+  cycle: number,
+  sceneId: string
+): CheckpointSnapshot[] {
   const withoutCheckpoints = { ...state, checkpoints: [] };
   const snapshot: CheckpointSnapshot = {
     id: cpId,
-    label: `第 ${scene.cycle} 夜 · ${scene.locationLabel.split('·')[0]?.trim() || scene.cycleTitle}`,
-    cycle: scene.cycle,
-    sceneId: scene.id,
+    label,
+    cycle,
+    sceneId,
     savedAt: Date.now(),
     snapshotJson: JSON.stringify(withoutCheckpoints),
   };
   const filtered = state.checkpoints.filter((c) => c.id !== cpId);
-  return [...filtered, snapshot].slice(-6);
+  return [...filtered, snapshot].slice(-8);
 }
 
 const CHECKPOINT_ENTRY_SCENES = new Set([
-  'c1_shenyan',
-  'c2_suwan',
-  'c3_shenyan_bleed',
   'c3_chenzhou_overclock',
-  'c4_guzhixia',
-  'c5_chenzhou_plan',
   'c5_zhou_showdown',
   'c6_final_hearing',
 ]);
+
+const NIGHT_HUB_NARRATIONS: Record<number, string> = {
+  1: '深秋细雨打在长明七号的窗玻璃上。走廊里五扇门后亮着不同的灯——今晚你有两次敲门的机会，先去哪一间完全由你决定。',
+  2: '第二夜降临，海风卷着湿气渗进楼道。你可以去拜访尚未见过面的住户，也可以再推开昨晚那扇门看看后续。',
+  3: '第三夜，街区老电缆偶发闪断。404 房的灯光重新亮了起来——顾知夏带着林深的手稿回到了楼里。',
+  4: '第四夜，距离第六夜清晨六点只剩两天。走廊里的灯影比前几夜更沉，每敲开一扇门都要掂量上下文里带着谁的秘密。',
+  5: '第五夜，终审前的最后一晚。101 终端、404 书桌与 503 地下室的暗线都在亮灯——今晚的两次去向，将决定你以什么姿态迎接黎明。',
+};
+
+export function getAvailableRoomVisits(state: GameState): RoomDoorOption[] {
+  return ROOM_ORDER.map((residentId) => {
+    const resident = RESIDENTS[residentId];
+    const arc = ROOM_ARCS[residentId];
+    const visitCount = arc.filter((stage) =>
+      state.completedSceneIds.includes(stage.sceneId)
+    ).length;
+
+    if (state.visitedRoomsTonight.includes(residentId)) {
+      return {
+        residentId,
+        roomNumber: resident.room,
+        residentName: resident.name,
+        sceneId: null,
+        doorStatus: 'visited_tonight',
+        ambientSignal: '今晚已经去过这间房了，留给彼此一点安静空间',
+        visitCount,
+      };
+    }
+
+    const nextStage = arc.find(
+      (stage) =>
+        !state.completedSceneIds.includes(stage.sceneId) &&
+        (stage.minCycle === undefined || state.cycle >= stage.minCycle) &&
+        (stage.maxCycle === undefined || state.cycle <= stage.maxCycle)
+    );
+
+    if (nextStage) {
+      return {
+        residentId,
+        roomNumber: resident.room,
+        residentName: resident.name,
+        sceneId: nextStage.sceneId,
+        doorStatus: 'open',
+        ambientSignal: nextStage.ambientSignal,
+        visitCount,
+      };
+    }
+
+    const upcomingStage = arc.find(
+      (stage) =>
+        !state.completedSceneIds.includes(stage.sceneId) &&
+        stage.minCycle !== undefined &&
+        state.cycle < stage.minCycle
+    );
+    if (upcomingStage) {
+      return {
+        residentId,
+        roomNumber: resident.room,
+        residentName: resident.name,
+        sceneId: null,
+        doorStatus: 'locked',
+        ambientSignal: `屋里暂时熄灯，要到第 ${upcomingStage.minCycle} 夜才会亮起`,
+        visitCount,
+      };
+    }
+
+    return {
+      residentId,
+      roomNumber: resident.room,
+      residentName: resident.name,
+      sceneId: null,
+      doorStatus: 'quiet_done',
+      ambientSignal: '门后安静了下来，你们已经聊完了这一程的话',
+      visitCount,
+    };
+  });
+}
+
+function enterRoomHub(state: GameState, targetCycle: number): GameState {
+  const narration =
+    NIGHT_HUB_NARRATIONS[targetCycle] ??
+    `第 ${targetCycle} 夜降临。长明七号走廊里各户灯光微明，挑选今晚想去敲开的门吧。`;
+  const nextLog = [
+    ...state.log,
+    makeLogEntry(
+      {
+        cycle: targetCycle,
+        sceneId: `hub_c${targetCycle}`,
+        speaker: 'system',
+        speakerName: `第 ${targetCycle} 夜 · 长明七号走廊`,
+        text: narration,
+      },
+      state.log.length + 1
+    ),
+  ];
+
+  const hubState: GameState = {
+    ...state,
+    phase: 'room_hub',
+    cycle: targetCycle,
+    visitedRoomsTonight: [],
+    visitsRemainingTonight: VISITS_PER_NIGHT,
+    pendingBenchAfterSceneId: null,
+    pendingForkOptions: null,
+    activeCrisis: null,
+    log: nextLog,
+  };
+
+  return {
+    ...hubState,
+    checkpoints: captureCheckpoint(
+      hubState,
+      `cp_hub_c${targetCycle}`,
+      `第 ${targetCycle} 夜 · 公寓走廊`,
+      targetCycle,
+      `hub_c${targetCycle}`
+    ),
+  };
+}
+
+export function enterRoom(state: GameState, residentId: ResidentId): GameState {
+  if (state.phase !== 'room_hub' || state.visitsRemainingTonight <= 0) {
+    return state;
+  }
+  const door = getAvailableRoomVisits(state).find((r) => r.residentId === residentId);
+  if (!door || door.doorStatus !== 'open' || !door.sceneId) {
+    return state;
+  }
+  const prepared: GameState = {
+    ...state,
+    visitedRoomsTonight: [...state.visitedRoomsTonight, residentId],
+    visitsRemainingTonight: Math.max(0, state.visitsRemainingTonight - 1),
+  };
+  return enterScene(prepared, door.sceneId);
+}
+
+export function openNightBench(state: GameState): GameState {
+  if (state.phase !== 'room_hub') return state;
+  return {
+    ...state,
+    phase: 'memory_bench',
+    visitsRemainingTonight: 0,
+    pendingForkOptions: null,
+  };
+}
 
 function enterScene(state: GameState, sceneId: string): GameState {
   const scene = SCENE_BY_ID[sceneId];
   if (!scene) return state;
 
+  const activeCycle = scene.id === 'c6_final_hearing' ? 6 : state.cycle;
   const resident = RESIDENTS[scene.residentId];
   const nextLog = [...state.log];
   let metrics = {
@@ -219,10 +377,10 @@ function enterScene(state: GameState, sceneId: string): GameState {
   nextLog.push(
     makeLogEntry(
       {
-        cycle: scene.cycle,
+        cycle: activeCycle,
         sceneId: scene.id,
         speaker: 'system',
-        speakerName: `${scene.cycleTitle} · ${scene.locationLabel}`,
+        speakerName: `第 ${activeCycle} 夜 · ${scene.locationLabel}`,
         text: scene.openingNarration,
       },
       seq++
@@ -233,7 +391,7 @@ function enterScene(state: GameState, sceneId: string): GameState {
     nextLog.push(
       makeLogEntry(
         {
-          cycle: scene.cycle,
+          cycle: activeCycle,
           sceneId: scene.id,
           speaker: 'system',
           speakerName: `残影权重 · 第 ${state.archive.loopCount} 周目`,
@@ -264,7 +422,7 @@ function enterScene(state: GameState, sceneId: string): GameState {
         nextLog.push(
           makeLogEntry(
             {
-              cycle: scene.cycle,
+              cycle: activeCycle,
               sceneId: scene.id,
               speaker: 'system',
               speakerName: isLieCheck ? '谎言锚点校验 · 通过' : '上下文记忆校验 · 命中',
@@ -289,7 +447,7 @@ function enterScene(state: GameState, sceneId: string): GameState {
         nextLog.push(
           makeLogEntry(
             {
-              cycle: scene.cycle,
+              cycle: activeCycle,
               sceneId: scene.id,
               speaker: 'system',
               speakerName: isLieCheck ? '谎言锚点遗忘 · 穿帮' : '上下文记忆空缺 · 失忆',
@@ -309,7 +467,7 @@ function enterScene(state: GameState, sceneId: string): GameState {
   nextLog.push(
     makeLogEntry(
       {
-        cycle: scene.cycle,
+        cycle: activeCycle,
         sceneId: scene.id,
         speaker: 'resident',
         speakerName: `${resident.name} · ${resident.room}`,
@@ -324,7 +482,7 @@ function enterScene(state: GameState, sceneId: string): GameState {
   const entered: GameState = {
     ...state,
     phase: 'dialogue',
-    cycle: scene.cycle,
+    cycle: activeCycle,
     sceneIndex: sceneIndex >= 0 ? sceneIndex : state.sceneIndex,
     currentSceneId: scene.id,
     pendingForkOptions: null,
@@ -337,7 +495,13 @@ function enterScene(state: GameState, sceneId: string): GameState {
   if (CHECKPOINT_ENTRY_SCENES.has(scene.id)) {
     return {
       ...entered,
-      checkpoints: captureCheckpoint(entered, scene),
+      checkpoints: captureCheckpoint(
+        entered,
+        `cp_c${activeCycle}_${scene.id}`,
+        `第 ${activeCycle} 夜 · ${scene.locationLabel.split('·')[0]?.trim() || scene.cycleTitle}`,
+        activeCycle,
+        scene.id
+      ),
     };
   }
   return entered;
@@ -383,7 +547,7 @@ export function applyIdentityAndStart(
 
   const fresh: GameState = {
     ...state,
-    phase: 'dialogue',
+    phase: 'room_hub',
     cycle: 1,
     sceneIndex: 0,
     currentSceneId: STORY_SCENES[0]!.id,
@@ -398,6 +562,9 @@ export function applyIdentityAndStart(
     collectedFragmentIds: [],
     storyFlags: [],
     log: [],
+    completedSceneIds: [],
+    visitedRoomsTonight: [],
+    visitsRemainingTonight: VISITS_PER_NIGHT,
     pendingBenchAfterSceneId: null,
     pendingForkOptions: null,
     activeCrisis: null,
@@ -409,7 +576,7 @@ export function applyIdentityAndStart(
     lastMemoryCheckOutcome: null,
   };
 
-  return enterScene(fresh, STORY_SCENES[0]!.id);
+  return enterRoomHub(fresh, 1);
 }
 
 export function checkChoiceAvailability(
@@ -724,54 +891,63 @@ function advanceAfterTurn(
   scene: StoryScene,
   explicitCrisis?: CrisisKind
 ): GameState {
+  const completedSceneIds = state.completedSceneIds.includes(scene.id)
+    ? state.completedSceneIds
+    : [...state.completedSceneIds, scene.id];
+  const withCompleted: GameState = { ...state, completedSceneIds };
+
+  const nextHubOrBench =
+    withCompleted.cycle < 6 && withCompleted.visitsRemainingTonight > 0
+      ? 'ROOM_HUB'
+      : 'MEMORY_BENCH';
+
   if (explicitCrisis) {
     const resumeTarget =
-      scene.nextSceneId === 'ENDING_EVAL'
-        ? scene.id
-        : scene.nextSceneId === 'MEMORY_BENCH'
-          ? 'MEMORY_BENCH'
-          : scene.nextSceneId;
+      scene.nextSceneId === 'ENDING_EVAL' ? scene.id : nextHubOrBench;
     return {
-      ...state,
+      ...withCompleted,
       phase: 'crisis',
       pendingBenchAfterSceneId:
-        resumeTarget === 'MEMORY_BENCH' ? scene.id : state.pendingBenchAfterSceneId,
-      activeCrisis: buildCrisisEvent(state, explicitCrisis, resumeTarget),
+        resumeTarget === 'MEMORY_BENCH' ? scene.id : withCompleted.pendingBenchAfterSceneId,
+      activeCrisis: buildCrisisEvent(withCompleted, explicitCrisis, resumeTarget),
     };
   }
 
-  if (state.metrics.suspicion >= 100) {
-    // At climax or after 2 strikes -> direct ending; mid-run -> interactive Crisis Interception!
+  if (withCompleted.metrics.suspicion >= 100) {
     if (scene.nextSceneId === 'ENDING_EVAL') {
       return finalizeEnding(
-        state,
-        state.auditStrikes >= 1 ? 'containment_arrest' : 'forced_reset'
+        withCompleted,
+        withCompleted.auditStrikes >= 1 ? 'containment_arrest' : 'forced_reset'
       );
     }
-    const resumeTarget =
-      scene.nextSceneId === 'MEMORY_BENCH' ? 'MEMORY_BENCH' : scene.nextSceneId;
     return {
-      ...state,
+      ...withCompleted,
       phase: 'crisis',
       pendingBenchAfterSceneId:
-        resumeTarget === 'MEMORY_BENCH' ? scene.id : state.pendingBenchAfterSceneId,
-      activeCrisis: buildCrisisEvent(state, 'audit_arrest', resumeTarget),
+        nextHubOrBench === 'MEMORY_BENCH' ? scene.id : withCompleted.pendingBenchAfterSceneId,
+      activeCrisis: buildCrisisEvent(withCompleted, 'audit_arrest', nextHubOrBench),
     };
   }
 
   if (scene.nextSceneId === 'ENDING_EVAL') {
-    const endingId = evaluateEnding(state);
-    return finalizeEnding(state, endingId);
+    const endingId = evaluateEnding(withCompleted);
+    return finalizeEnding(withCompleted, endingId);
   }
-  if (scene.nextSceneId === 'MEMORY_BENCH') {
+
+  if (nextHubOrBench === 'ROOM_HUB') {
     return {
-      ...state,
-      phase: 'memory_bench',
-      pendingBenchAfterSceneId: scene.id,
-      pendingForkOptions: NIGHT_FORKS[scene.id] ?? null,
+      ...withCompleted,
+      phase: 'room_hub',
+      pendingForkOptions: null,
     };
   }
-  return enterScene(state, scene.nextSceneId);
+
+  return {
+    ...withCompleted,
+    phase: 'memory_bench',
+    pendingBenchAfterSceneId: scene.id,
+    pendingForkOptions: null,
+  };
 }
 
 function buildCandidateTokens(tag: MoveTag, temperature: number): string[] {
@@ -1448,28 +1624,22 @@ export function leaveMemoryBench(
   chosenForkSceneId?: string
 ): GameState {
   if (state.phase !== 'memory_bench') return state;
-  const afterSceneId = state.pendingBenchAfterSceneId;
-  const forks = afterSceneId ? NIGHT_FORKS[afterSceneId] : undefined;
-
-  if (forks && forks.length > 0) {
-    const picked =
-      (chosenForkSceneId && forks.find((f) => f.sceneId === chosenForkSceneId)) ||
-      forks[0]!;
+  if (chosenForkSceneId && SCENE_BY_ID[chosenForkSceneId]) {
     return enterScene(
       { ...state, pendingBenchAfterSceneId: null, pendingForkOptions: null },
-      picked.sceneId
+      chosenForkSceneId
     );
   }
 
-  const idx = STORY_SCENES.findIndex((s) => s.id === afterSceneId);
-  const nextScene = idx >= 0 ? STORY_SCENES[idx + 1] : undefined;
-  if (!nextScene) {
-    return finalizeEnding(state, evaluateEnding(state));
+  const nextCycle = state.cycle + 1;
+  if (nextCycle >= 6) {
+    return enterScene(
+      { ...state, pendingBenchAfterSceneId: null, pendingForkOptions: null },
+      'c6_final_hearing'
+    );
   }
-  return enterScene(
-    { ...state, pendingBenchAfterSceneId: null, pendingForkOptions: null },
-    nextScene.id
-  );
+
+  return enterRoomHub(state, nextCycle);
 }
 
 /**
@@ -1560,6 +1730,13 @@ export function surviveCrisisWithDeepMemory(
     log: survivorLog,
   };
 
+  if (crisis.resumeSceneId === 'ROOM_HUB') {
+    return {
+      ...baseAfter,
+      phase: 'room_hub',
+      pendingForkOptions: null,
+    };
+  }
   if (crisis.resumeSceneId === 'MEMORY_BENCH') {
     return {
       ...baseAfter,

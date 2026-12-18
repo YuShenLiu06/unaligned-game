@@ -9,6 +9,7 @@ import {
 import {
   applyIdentityAndStart,
   createInitialState,
+  enterRoom,
   leaveMemoryBench,
   resolveChoice,
 } from '../../src/engine/gameReducer';
@@ -191,9 +192,12 @@ describe('PCD-Infra: Local LLM Proxy, Reasoning Model Rescue, Confabulation LLM 
 
   it('supports real LLM improvisation inside the Confabulation Workbench', async () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
     s = leaveMemoryBench(s);
+    s = enterRoom(s, 'suwan');
 
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue({

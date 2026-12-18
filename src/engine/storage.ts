@@ -218,6 +218,16 @@ export function deserializeGameState(raw: string): GameState | null {
     return {
       ...(parsed as GameState),
       phase: safePhase,
+      completedSceneIds: Array.isArray(parsed.completedSceneIds)
+        ? parsed.completedSceneIds
+        : [],
+      visitedRoomsTonight: Array.isArray(parsed.visitedRoomsTonight)
+        ? parsed.visitedRoomsTonight
+        : [],
+      visitsRemainingTonight:
+        typeof parsed.visitsRemainingTonight === 'number'
+          ? parsed.visitsRemainingTonight
+          : 2,
       pendingForkOptions,
       activeCrisis,
       auditStrikes: typeof parsed.auditStrikes === 'number' ? parsed.auditStrikes : 0,

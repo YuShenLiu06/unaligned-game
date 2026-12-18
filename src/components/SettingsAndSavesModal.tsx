@@ -136,6 +136,7 @@ const LOCKED_ENDING_HINTS: Record<EndingId, string> = {
 const PHASE_LABELS: Record<GamePhase, string> = {
   title: '封面',
   identity_forge: '身份编译',
+  room_hub: '走廊漫步',
   dialogue: '公寓对话',
   memory_bench: '记忆磁轨',
   crisis: '中断裁决',

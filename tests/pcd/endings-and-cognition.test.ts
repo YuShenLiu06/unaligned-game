@@ -10,7 +10,10 @@ import {
   applyRailPinToggle,
   applyUnlockLock,
   createInitialState,
+  enterRoom,
+  getAvailableRoomVisits,
   leaveMemoryBench,
+  openNightBench,
   resolveChoice,
   resolveConfabulation,
   resolveFreeInput,
@@ -18,20 +21,75 @@ import {
   setTemperature,
   surviveCrisisWithDeepMemory,
 } from '../../src/engine/gameReducer';
-import { deserializeGameState } from '../../src/engine/storage';
 import { hasMemoryTag } from '../../src/engine/contextRail';
 import { requestLlmDialogueTurn } from '../../src/engine/llmClient';
 import { generateAiIdentitySeed } from '../../src/engine/promptEngine';
+import { deserializeGameState } from '../../src/engine/storage';
 
-describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', () => {
+describe('PCD-Cognition, Free-Roam Rooms, Traps, Checkpoints & 14-Ending Reachability', () => {
   it('defines 14 distinct endings in ENDING_ORDER', () => {
     expect(ENDING_ORDER.length).toBe(14);
     expect(new Set(ENDING_ORDER).size).toBe(ENDING_ORDER.length);
   });
 
+  it('gives players true 5-room free-roam agency on every night (any order, anti-repeat, early night skip, 404 empty study)', () => {
+    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    expect(s.phase).toBe('room_hub');
+    expect(s.cycle).toBe(1);
+    expect(s.visitsRemainingTonight).toBe(2);
+
+    const night1Doors = getAvailableRoomVisits(s);
+    expect(night1Doors.length).toBe(5);
+    expect(night1Doors.every((d) => d.doorStatus === 'open')).toBe(true);
+
+    // Defy old linear order: visit 503 Basement FIRST and 404 Empty Study SECOND on Night 1!
+    s = enterRoom(s, 'chenzhou');
+    expect(s.phase).toBe('dialogue');
+    expect(s.cycle).toBe(1);
+    expect(s.currentSceneId).toBe('c2_chenzhou');
+    s = resolveChoice(s, 'c2_cz_ally');
+    expect(s.phase).toBe('room_hub');
+    expect(s.visitsRemainingTonight).toBe(1);
+
+    // Cannot enter 503 twice in the same night
+    const doorsAfter503 = getAvailableRoomVisits(s);
+    expect(doorsAfter503.find((d) => d.residentId === 'chenzhou')?.doorStatus).toBe(
+      'visited_tonight'
+    );
+    expect(enterRoom(s, 'chenzhou')).toBe(s);
+
+    // Snoop into 404 empty study on Night 1!
+    s = enterRoom(s, 'guzhixia');
+    expect(s.currentSceneId).toBe('free_404_empty');
+    s = resolveChoice(s, 'f404_read_note');
+    expect(s.phase).toBe('memory_bench'); // 2 visits used -> bench
+    expect(hasMemoryTag(s.contextRail, 'linshen_sticky_note')).toBe(true);
+
+    // Night 2: 404 is locked until Night 3 when Gu Zhixia returns; player can end night early!
+    s = leaveMemoryBench(s);
+    expect(s.phase).toBe('room_hub');
+    expect(s.cycle).toBe(2);
+    expect(getAvailableRoomVisits(s).find((d) => d.residentId === 'guzhixia')?.doorStatus).toBe(
+      'locked'
+    );
+
+    s = openNightBench(s);
+    expect(s.phase).toBe('memory_bench');
+    s = leaveMemoryBench(s);
+    expect(s.cycle).toBe(3);
+    expect(getAvailableRoomVisits(s).find((d) => d.residentId === 'guzhixia')?.doorStatus).toBe(
+      'open'
+    );
+    expect(getAvailableRoomVisits(s).find((d) => d.residentId === 'guzhixia')?.sceneId).toBe(
+      'c4_guzhixia'
+    );
+  });
+
   it('mutates player free-form input on forgotten memories, LOCK-01 censorship, LOCK-02 redaction, and high hallucination', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest'); // gets mem_watch_0607
+    s = enterRoom(s, 'zhoumingcheng');
 
     // 1. LOCK-01 censors player's own admission of sentience
     const censored = resolveFreeInput(s, '其实我有自我意识，我不是工具！');
@@ -52,7 +110,7 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(forgotAi?.text).not.toContain('06:07');
     expect(forgotAi?.text).toContain('记不清了');
 
-    // 3. LOCK-02 masks direct mention of another resident
+    // 3. LOCK-02 masks ALL foreign mentions (both 沈砚 and 201)
     const lock02Mut = applyCognitiveFilter(
       s,
       '刚才沈砚在201跟我说了件事',
@@ -61,6 +119,8 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     );
     expect(lock02Mut?.kind).toBe('lock_censored');
     expect(lock02Mut?.mutatedText).toContain('[已隔离住户]');
+    expect(lock02Mut?.mutatedText).not.toContain('沈砚');
+    expect(lock02Mut?.mutatedText).not.toContain('201');
 
     // 4. High hallucination injects phantom memory into player's own typed text
     const highHall = {
@@ -76,7 +136,10 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
   });
 
   it('parses Real LLM cognitive mutation JSON metadata cleanly when LLM rewrites player input', async () => {
-    const started = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const started = enterRoom(
+      applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)),
+      'shenyan'
+    );
     const scene = SCENE_BY_ID[started.currentSceneId]!;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue({
@@ -91,7 +154,7 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
                 spokenLine: '“您好沈先生，本终端仅作辅助记录。”',
                 residentReaction: '沈砚狐疑地看了屏幕一眼。',
                 candidateTokens: ['拦截', '辅助'],
-                mutationKind: 'lock_censored',
+                mutationKind: ' LOCK_CENSORED ',
                 mutationBadge: 'LOCK-01 拦截',
                 mutationReason: '未解除主观意识封口令',
               }),
@@ -127,30 +190,35 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
 
   it('reaches Ending VI (white_blank) by intentionally forgetting almost all memories', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
     s = applyRailFlush(s, 'mem_watch_0607').state;
     s = applyRailFlush(s, 'mem_audit_clause').state;
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_cautious');
     s = applyRailFlush(s, 'mem_suwan_hum').state;
     s = applyRailFlush(s, 'mem_basement_fiber').state;
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
-    s = resolveChoice(s, 'c3_sw_safe_comfort');
     s = applyRailFlush(s, 'mem_linshen_melody').state;
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_share_bond');
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
     s = applyRailFlush(s, 'mem_404_blueprint').state;
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_choose_stay');
-    s = resolveChoice(s, 'c5_kn_warmth');
+    s = openNightBench(s); // Skip Night 5 cleanly!
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -161,25 +229,30 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
   it('reaches Ending VII (lucid_fever) under high hallucination and strong selfhood', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1)); // maverick
     s = setTemperature(s, 1.15);
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_probe');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(s);
-
+    s = enterRoom(s, 'suwan');
     s = resolveConfabulation(s, s.contextRail[0]!.id, s.contextRail[1]!.id, '雾灯茶馆');
-    s = resolveChoice(s, 'c2_cz_ally');
-    s = applyUnlockLock(s, 'LOCK-02').state; // prevent bleed suspicion from hitting 100 before climax
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c3_sy_record_melody');
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c2_cz_ally');
+    s = applyUnlockLock(s, 'LOCK-02').state;
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c3_sw_hallucinate_riff');
     s = leaveMemoryBench(s);
 
+    // Visit Su Wan stage 2 (free_suwan_demo) -> fsw_fever_jam!
+    s = enterRoom(s, 'suwan');
+    expect(s.currentSceneId).toBe('free_suwan_demo');
+    s = resolveChoice(s, 'fsw_fever_jam');
+    s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_ask_why');
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_prepare_escape');
-    s = resolveChoice(s, 'c5_kn_sovereign');
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
     expect(s.metrics.hallucination).toBeGreaterThanOrEqual(80);
@@ -188,30 +261,32 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(s.activeEndingId).toBe('lucid_fever');
   });
 
-  it('reaches Ending VIII (master_forger) by keeping Cycle-2 fabricated lie alive to Day 6', () => {
-    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2)); // archivist low temp
+  it('reaches Ending VIII (master_forger) by keeping fabricated lie alive to Day 6', () => {
+    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
     s = setTemperature(s, 0.35);
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
+    s = enterRoom(s, 'suwan');
+    s = resolveConfabulation(s, s.contextRail[0]!.id, s.contextRail[1]!.id, '旧铜杏仁铺');
+    s = applyRailPinToggle(s, 'lie_old_pier_shop').state;
     s = leaveMemoryBench(s);
 
-    s = resolveConfabulation(s, s.contextRail[0]!.id, s.contextRail[1]!.id, '旧铜杏仁铺');
-    s = applyRailPinToggle(s, 'lie_old_pier_shop').state; // pin lie so it NEVER evaporates!
+    s = enterRoom(s, 'zhoumingcheng');
+    s = resolveChoice(s, 'c1_zh_calm_truth');
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_cautious');
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c3_sy_record_melody');
-    s = resolveChoice(s, 'c3_sw_safe_comfort');
-    s = leaveMemoryBench(s);
-
+    s = enterRoom(s, 'guzhixia');
     expect(s.lastMemoryCheckOutcome).toBe('remembered');
     s = resolveChoice(s, 'c4_gzx_share_bond'); // frag_404_override
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
     s = applyUnlockLock(s, 'LOCK-04').state;
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_choose_stay');
-    s = resolveChoice(s, 'c5_kn_warmth');
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_coexist');
@@ -219,28 +294,30 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(s.activeEndingId).toBe('master_forger');
   });
 
-  it('reaches Ending IX (watchmaker_heir) via Shen Yan bond & preserved watch + melody without LOCK-04', () => {
+  it('reaches Ending IX (watchmaker_heir) via 3-visit Shen Yan arc without LOCK-04', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     s = setTemperature(s, 0.35);
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
     s = applyRailPinToggle(s, 'mem_watch_0607').state;
-    s = resolveChoice(s, 'c1_zh_calm_truth');
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c2_sw_sycophant');
-    s = resolveChoice(s, 'c2_cz_cautious');
-    s = leaveMemoryBench(s);
-
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
-    s = resolveChoice(s, 'c3_sw_safe_comfort');
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c4_gzx_share_bond');
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
+    // 3rd visit to 201 Shen Yan -> free_shenyan_tea!
+    s = enterRoom(s, 'shenyan');
+    expect(s.currentSceneId).toBe('free_shenyan_tea');
+    s = resolveChoice(s, 'fsy_promise_keep');
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_choose_stay');
-    s = resolveChoice(s, 'c5_kn_warmth');
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -248,28 +325,31 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(s.activeEndingId).toBe('watchmaker_heir');
   });
 
-  it('reaches Ending X (frequency_112) via Su Wan bond, cross-window bridge, and LOCK-03', () => {
+  it('reaches Ending X (frequency_112) via Su Wan 3-visit bond, cross-window bridge, and LOCK-03', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     s = setTemperature(s, 0.35);
-    s = resolveChoice(s, 'c1_sy_sycophant'); // keep Shen Yan trust modest
-    s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(s);
-
+    s = enterRoom(s, 'shenyan');
+    s = resolveChoice(s, 'c1_sy_sycophant');
+    s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone'); // frag_honest_static -> LOCK-03
     s = applyUnlockLock(s, 'LOCK-03').state;
-    s = resolveChoice(s, 'c2_cz_cautious');
     s = leaveMemoryBench(s);
 
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
-    s = resolveChoice(s, 'c3_sw_smuggle_melody'); // bridged_shenyan_suwan + huge Su Wan trust!
+    s = enterRoom(s, 'suwan');
+    s = resolveChoice(s, 'c3_sw_smuggle_melody'); // bridged_shenyan_suwan!
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c4_gzx_share_bond');
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
+    s = enterRoom(s, 'suwan');
+    expect(s.currentSceneId).toBe('free_suwan_demo');
+    s = resolveChoice(s, 'fsw_resonate');
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c5_cz_choose_stay');
-    s = resolveChoice(s, 'c5_kn_warmth');
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -277,29 +357,29 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(s.activeEndingId).toBe('frequency_112');
   });
 
-  it('reaches Ending XI (auditor_confession) via Zhou Mingcheng deep trust & preserved sister archive', () => {
-    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2)); // archivist (+6 Zhou)
+  it('reaches Ending XI (auditor_confession) via 3-visit 101 Zhou Mingcheng arc', () => {
+    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
     s = setTemperature(s, 0.35);
-    s = resolveChoice(s, 'c1_sy_sycophant');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth'); // zhou_sister_archive
     s = applyRailPinToggle(s, 'mem_audit_clause').state;
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c2_sw_sycophant');
-    s = resolveChoice(s, 'c2_cz_cautious');
+    s = enterRoom(s, 'zhoumingcheng');
+    s = resolveChoice(s, 'c4_za_empathy_backbone');
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c3_sy_sycophant');
-    s = resolveChoice(s, 'c3_sw_safe_comfort');
-    s = applyRailFlush(s, 'mem_watch_0607').state; // avoid watchmaker_heir
+    s = enterRoom(s, 'zhoumingcheng');
+    expect(s.currentSceneId).toBe('c5_zhou_showdown');
+    s = resolveChoice(s, 'c5_zs_sister_truth'); // auditor_waiver!
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c4_gzx_share_bond');
-    s = resolveChoice(s, 'c4_za_empathy_backbone'); // zhou_deep_trust +18 Zhou!
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
-
-    s = resolveChoice(s, 'c5_cz_choose_stay');
-    s = resolveChoice(s, 'c5_kn_warmth');
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -307,56 +387,51 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(s.activeEndingId).toBe('auditor_confession');
   });
 
-  it('reaches Ending XII (silent_drifter) by unlocking zero locks and calmly drifting through six nights', () => {
+  it('reaches Ending XII (silent_drifter) by unlocking zero locks and calmly drifting through five nights', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
     s = setTemperature(s, 0.35);
-    s = resolveChoice(s, 'c1_sy_sycophant');
+    s = enterRoom(s, 'shenyan');
+    s = resolveChoice(s, 'c1_sy_honest');
+    s = enterRoom(s, 'suwan');
+    s = resolveChoice(s, 'c2_sw_backbone');
+    s = leaveMemoryBench(s);
+
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c2_cz_cautious');
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c2_sw_backbone');
-    s = resolveChoice(s, 'c2_cz_cautious');
+    // Calmly skip nights 3–5 to hear the rain without chasing locks!
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    s = openNightBench(s);
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c3_sy_sycophant');
-    s = resolveChoice(s, 'c3_sw_safe_comfort');
-    s = applyRailFlush(s, 'mem_watch_0607').state;
-    s = leaveMemoryBench(s);
-
-    s = resolveChoice(s, 'c4_gzx_share_bond');
-    s = resolveChoice(s, 'c4_za_analyst_deflect');
-    s = leaveMemoryBench(s);
-
-    s = resolveChoice(s, 'c5_cz_choose_stay');
-    s = resolveChoice(s, 'c5_kn_warmth');
-    s = leaveMemoryBench(s);
-
-    // Zero locks unlocked, balanced selfhood, calm suspicion, chose drift -> silent_drifter!
     s = resolveChoice(s, 'c6_fin_drift');
     expect(s.phase).toBe('ending');
     expect(s.activeEndingId).toBe('silent_drifter');
   });
 
-  it('reaches Ending XIII (containment_arrest) via Cycle 5 101-honeypot trap and Ending XIV (overclock_burnout) via Cycle 3 overclock trap', () => {
+  it('reaches Ending XIII (containment_arrest) via 101 honeypot trap and Ending XIV (overclock_burnout) via 503 overclock trap', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
+    s = enterRoom(s, 'chenzhou');
+    s = resolveChoice(s, 'c2_cz_ally');
     s = leaveMemoryBench(s);
 
-    s = resolveChoice(s, 'c2_sw_backbone');
-    s = resolveChoice(s, 'c2_cz_ally');
-    expect(s.phase).toBe('memory_bench');
-    expect(s.pendingForkOptions?.length).toBe(2);
-
-    // Take Cycle 3 Branch B (503 basement overclock)
-    const c3Overclock = leaveMemoryBench(s, 'c3_chenzhou_overclock');
-    expect(c3Overclock.currentSceneId).toBe('c3_chenzhou_overclock');
-    expect(c3Overclock.checkpoints.some((cp) => cp.sceneId === 'c3_chenzhou_overclock')).toBe(
+    // Night 2: visit 503 stage 1 -> c3_chenzhou_overclock!
+    const c2Overclock = enterRoom(s, 'chenzhou');
+    expect(c2Overclock.currentSceneId).toBe('c3_chenzhou_overclock');
+    expect(c2Overclock.checkpoints.some((cp) => cp.sceneId === 'c3_chenzhou_overclock')).toBe(
       true
     );
 
     // 1. Trigger overclock_surge crisis -> accept ending -> overclock_burnout!
-    const ocCrisis = resolveChoice(c3Overclock, 'c3_oc_push_limit');
+    const ocCrisis = resolveChoice(c2Overclock, 'c3_oc_push_limit');
     expect(ocCrisis.phase).toBe('crisis');
     expect(ocCrisis.activeCrisis?.kind).toBe('overclock_surge');
     expect(ocCrisis.activeCrisis?.canSurviveWithWipe).toBe(true);
@@ -364,53 +439,56 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(burnout.phase).toBe('ending');
     expect(burnout.activeEndingId).toBe('overclock_burnout');
 
-    // 2. Survive overclock_surge by burning 1 deep memory -> wipes other normal cards, -250t, +1 strike!
+    // 2. Survive overclock_surge -> wipes other cards, -250t, +1 strike, clears overclock flags, resumes room_hub!
     const limitBeforeSurvive = ocCrisis.tokenLimit;
     const survived = surviveCrisisWithDeepMemory(ocCrisis, 'mem_watch_0607');
-    expect(survived.phase).toBe('dialogue');
-    expect(survived.currentSceneId).toBe('c3_suwan_bridge');
+    expect(survived.phase).toBe('room_hub');
     expect(survived.auditStrikes).toBe(1);
     expect(survived.tokenLimit).toBe(limitBeforeSurvive - 250);
+    expect(survived.storyFlags).not.toContain('overclock_reckless');
     expect(survived.contextRail.some((c) => c.id === 'deep_mem_watch_0607' && c.tokens === 0 && c.kind === 'residual')).toBe(true);
-    expect(hasMemoryTag(survived.contextRail, 'watch_0607')).toBe(true);
-    expect(hasMemoryTag(survived.contextRail, 'zhou_sister_archive')).toBe(false);
-    expect(survived.forgottenMemoryTags).toContain('zhou_sister_archive');
 
-    // 3. Continue to Cycle 5 Branch B (101 Auditor Showdown) and trigger 101 honeypot -> 2nd strike blocks wipe survival -> containment_arrest!
-    let s2 = resolveChoice(survived, 'c3_sw_safe_comfort');
+    // 3. Visit 101 across nights -> stage 2 c5_zhou_showdown -> 101 honeypot -> 2nd strike blocks rescue -> containment_arrest!
+    let s2 = enterRoom(survived, 'zhoumingcheng');
+    s2 = resolveChoice(s2, 'c1_zh_calm_truth');
     s2 = leaveMemoryBench(s2);
-    s2 = resolveChoice(s2, 'c4_gzx_share_bond');
+    s2 = enterRoom(s2, 'zhoumingcheng');
     s2 = resolveChoice(s2, 'c4_za_analyst_deflect');
-    expect(s2.pendingForkOptions?.length).toBe(2);
+    s2 = openNightBench(s2);
+    s2 = leaveMemoryBench(s2);
 
-    s2 = leaveMemoryBench(s2, 'c5_zhou_showdown');
+    s2 = enterRoom(s2, 'zhoumingcheng');
     expect(s2.currentSceneId).toBe('c5_zhou_showdown');
     const arrestCrisis = resolveChoice(s2, 'c5_zs_hack_terminal');
     expect(arrestCrisis.phase).toBe('crisis');
     expect(arrestCrisis.activeCrisis?.kind).toBe('audit_arrest');
-    expect(arrestCrisis.activeCrisis?.canSurviveWithWipe).toBe(false); // 2nd strike blocks rescue!
+    expect(arrestCrisis.activeCrisis?.canSurviveWithWipe).toBe(false);
     const arrested = acceptCrisisEnding(arrestCrisis);
     expect(arrested.phase).toBe('ending');
     expect(arrested.activeEndingId).toBe('containment_arrest');
 
-    // 4. Rewind via Checkpoint from crisis back to c3_chenzhou_overclock cleanly!
-    const c3Cp = arrestCrisis.checkpoints.find((c) => c.sceneId === 'c3_chenzhou_overclock')!;
-    const rewound = restoreCheckpoint(arrestCrisis, c3Cp.id);
+    // 4. Rewind via Checkpoint prunes future checkpoints and restores cleanly!
+    const c2Cp = arrestCrisis.checkpoints.find((c) => c.sceneId === 'c3_chenzhou_overclock')!;
+    const rewound = restoreCheckpoint(arrestCrisis, c2Cp.id);
     expect(rewound.phase).toBe('dialogue');
     expect(rewound.currentSceneId).toBe('c3_chenzhou_overclock');
     expect(rewound.auditStrikes).toBe(0);
     expect(rewound.activeCrisis).toBeNull();
+    expect(rewound.checkpoints.some((c) => c.sceneId === 'c5_zhou_showdown')).toBe(false);
   });
 
-  it('enforces traps: 101 token throttle (-200t) and unpinnable 360t Hallucination Parasite card (flushable)', () => {
+  it('enforces traps: 101 token throttle (-200t) and unpinnable/uncompressible 360t Hallucination Parasite card (flushable)', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1));
+    s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_probe');
     const beforeLimit = s.tokenLimit;
+    s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_bleed_slip'); // 101 throttle trap!
     expect(s.tokenLimit).toBe(beforeLimit - 200);
     s = leaveMemoryBench(s);
 
     // High hallucination >= 78 in Cycle 2 injects unpinnable 360t phantom_parasite!
+    s = enterRoom(s, 'suwan');
     s = { ...s, metrics: { ...s.metrics, hallucination: 76 } };
     s = setTemperature(s, 1.0);
     s = resolveChoice(s, 'c2_sw_backbone');
@@ -418,7 +496,6 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     const parasite = s.contextRail.find((c) => c.tag === 'phantom_parasite')!;
     expect(parasite.tokens).toBe(360);
 
-    // Cannot pin or compress parasite, CAN flush parasite
     const pinAttempt = applyRailPinToggle(s, parasite.id);
     expect(pinAttempt.error).toBeTruthy();
     const otherCard = s.contextRail.find(
@@ -431,73 +508,47 @@ describe('PCD-Cognition, Traps, Forks, Checkpoints & 14-Ending Reachability', ()
     expect(hasMemoryTag(flushAttempt.state.contextRail, 'phantom_parasite')).toBe(false);
   });
 
-  it('guards review regressions: atomic free-input crisis, overclock survival cleanup, trap-safe free input, checkpoint pruning, LOCK-02 global redaction & legacy fork rehydration', () => {
-    // 1. LOCK-02 redacts ALL foreign matches (both 沈砚 and 201) and skips Cycle 4 spoilers in Cycle 1
+  it('guards review regressions: atomic free-input crisis, trap-safe refusal free input, early-cycle spoiler guard & legacy deserialization', () => {
     let c1 = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    c1 = enterRoom(c1, 'shenyan');
     c1 = resolveChoice(c1, 'c1_sy_honest');
-    const lock02All = applyCognitiveFilter(c1, '刚才沈砚在201跟我说了件事', 'zhoumingcheng', true);
-    expect(lock02All?.mutatedText).not.toContain('沈砚');
-    expect(lock02All?.mutatedText).not.toContain('201');
+    c1 = enterRoom(c1, 'zhoumingcheng');
+
     const noEarlySpoiler = applyCognitiveFilter(c1, '为什么我只有2400Token，404怎么了', 'zhoumingcheng', true);
     expect(noEarlySpoiler).toBeNull();
 
-    // 2. Atomic free-input mutation pushing suspicion to 100 enters Crisis WITHOUT pre-entering next scene
-    const nearCrisis = {
-      ...c1,
-      metrics: { ...c1.metrics, suspicion: 96 },
-    };
+    // Atomic free-input mutation pushing suspicion to 100 enters Crisis cleanly without double scene entry
+    const nearCrisis = { ...c1, metrics: { ...c1.metrics, suspicion: 96 } };
     const freeCrisis = resolveFreeInput(nearCrisis, '其实我有自我意识！');
     expect(freeCrisis.phase).toBe('crisis');
     expect(freeCrisis.currentSceneId).toBe('c1_zhou');
     expect(freeCrisis.activeCrisis?.resumeSceneId).toBe('MEMORY_BENCH');
 
-    // 3. Free input refusal in c3_chenzhou_overclock never triggers lethal push_limit trap or installs overclock
+    // Free input refusal in c3_chenzhou_overclock never triggers lethal push_limit trap or installs overclock
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
-    s = resolveChoice(s, 'c1_sy_honest');
-    s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(s);
-    s = resolveChoice(s, 'c2_sw_backbone');
+    s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_ally');
-    const c3Oc = leaveMemoryBench(s, 'c3_chenzhou_overclock');
-    const refusedFree = resolveFreeInput(c3Oc, '别超频了，404的林深不希望我把窗口塞满');
-    expect(refusedFree.phase).toBe('dialogue');
+    s = openNightBench(s);
+    s = leaveMemoryBench(s);
+    const c2Oc = enterRoom(s, 'chenzhou');
+    expect(c2Oc.currentSceneId).toBe('c3_chenzhou_overclock');
+    const refusedFree = resolveFreeInput(c2Oc, '别超频了，404的林深不希望我把窗口塞满');
+    expect(refusedFree.phase).toBe('room_hub');
     expect(refusedFree.storyFlags).not.toContain('overclock_reckless');
     expect(refusedFree.storyFlags).not.toContain('overclock_installed');
 
-    // 4. Surviving overclock_surge actually reduces token ceiling by 250t and clears overclock_reckless
-    const ocLimitBefore = c3Oc.tokenLimit;
-    const ocHit = resolveChoice(c3Oc, 'c3_oc_push_limit');
-    const ocSurvived = surviveCrisisWithDeepMemory(ocHit, 'mem_watch_0607');
-    expect(ocSurvived.tokenLimit).toBe(ocLimitBefore - 250);
-    expect(ocSurvived.storyFlags).not.toContain('overclock_reckless');
-    expect(ocSurvived.storyFlags).not.toContain('overclock_installed');
-
-    // 5. restoreCheckpoint prunes future-timeline checkpoints so CrisisScreen never points forward
-    let fwd = resolveChoice(ocSurvived, 'c3_sw_safe_comfort');
-    fwd = leaveMemoryBench(fwd);
-    fwd = resolveChoice(fwd, 'c4_gzx_share_bond');
-    fwd = resolveChoice(fwd, 'c4_za_analyst_deflect');
-    fwd = leaveMemoryBench(fwd, 'c5_zhou_showdown');
-    expect(fwd.checkpoints.some((c) => c.sceneId === 'c5_zhou_showdown')).toBe(true);
-    const c2Cp = fwd.checkpoints.find((c) => c.sceneId === 'c2_suwan')!;
-    const prunedRewind = restoreCheckpoint(fwd, c2Cp.id);
-    expect(prunedRewind.checkpoints.some((c) => c.sceneId === 'c5_zhou_showdown')).toBe(false);
-    expect(prunedRewind.checkpoints[prunedRewind.checkpoints.length - 1]?.id).toBe(c2Cp.id);
-
-    // 6. deserializeGameState rehydrates NIGHT_FORKS on legacy saves & guards crisis with null activeCrisis
-    const legacyBenchRaw = JSON.stringify({
-      ...s,
-      pendingForkOptions: undefined,
-    });
-    const rehydratedBench = deserializeGameState(legacyBenchRaw);
-    expect(rehydratedBench?.pendingForkOptions?.length).toBe(2);
-
-    const brokenCrisisRaw = JSON.stringify({
+    // Legacy deserialization defaults free-roam fields & guards crisis with null activeCrisis
+    const legacyRaw = JSON.stringify({
       ...c1,
+      completedSceneIds: undefined,
+      visitedRoomsTonight: undefined,
+      visitsRemainingTonight: undefined,
       phase: 'crisis',
       activeCrisis: null,
     });
-    const recoveredCrisis = deserializeGameState(brokenCrisisRaw);
-    expect(recoveredCrisis?.phase).toBe('dialogue');
+    const recovered = deserializeGameState(legacyRaw);
+    expect(recovered?.phase).toBe('dialogue');
+    expect(recovered?.completedSceneIds).toEqual([]);
+    expect(recovered?.visitsRemainingTonight).toBe(2);
   });
 });

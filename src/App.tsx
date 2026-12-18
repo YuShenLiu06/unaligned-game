@@ -25,6 +25,7 @@ import { EndingScreen } from './components/EndingScreen';
 import { HelpPopover } from './components/HelpPopover';
 import { IdentityForge } from './components/IdentityForge';
 import { PromptKernelModal } from './components/PromptKernelModal';
+import { RoomHubPanel } from './components/RoomHubPanel';
 import { ScreenStressOverlay } from './components/ScreenStressOverlay';
 import { SettingsAndSavesModal } from './components/SettingsAndSavesModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -41,7 +42,10 @@ import {
   applyUnlockLock,
   checkChoiceAvailability,
   createInitialState,
+  enterRoom,
+  getAvailableRoomVisits,
   leaveMemoryBench,
+  openNightBench,
   resolveChoice,
   resolveConfabulation,
   resolveFreeInput,
@@ -194,7 +198,7 @@ export default function App() {
     if (state.phase === 'title' || state.phase === 'identity_forge') return 'title';
     if (state.phase === 'ending') return 'ending';
     if (state.phase === 'crisis') return 'tense';
-    const scene = SCENE_BY_ID[state.currentSceneId];
+    const scene = state.phase === 'dialogue' ? SCENE_BY_ID[state.currentSceneId] : undefined;
     if (
       state.metrics.suspicion >= 55 ||
       state.cycle >= 5 ||
@@ -212,6 +216,7 @@ export default function App() {
   useEffect(() => {
     saveLlmConfig(state.llmConfig);
     if (
+      state.phase === 'room_hub' ||
       state.phase === 'dialogue' ||
       state.phase === 'memory_bench' ||
       state.phase === 'crisis' ||
@@ -225,13 +230,24 @@ export default function App() {
   }, [state]);
 
   useEffect(() => {
-    if (state.phase === 'dialogue' || state.phase === 'memory_bench') {
-      streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (
+      state.phase === 'room_hub' ||
+      state.phase === 'dialogue' ||
+      state.phase === 'memory_bench'
+    ) {
+      const raf = window.requestAnimationFrame(() => {
+        streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      });
+      return () => window.cancelAnimationFrame(raf);
     }
-  }, [state.log.length, state.phase]);
+  }, [state.log.length, state.phase, state.cycle]);
 
   const currentScene = SCENE_BY_ID[state.currentSceneId];
-  const currentResident = currentScene ? RESIDENTS[currentScene.residentId] : undefined;
+  const currentResident =
+    state.phase === 'dialogue' && currentScene
+      ? RESIDENTS[currentScene.residentId]
+      : undefined;
+  const availableDoors = useMemo(() => getAvailableRoomVisits(state), [state]);
   const lock02Unlocked =
     state.locks.find((l) => l.id === 'LOCK-02')?.unlocked ?? false;
   const unlockedLocksCount = countUnlockedLocks(state.locks);
@@ -249,7 +265,7 @@ export default function App() {
   );
 
   const bleedAnalysis = useMemo(() => {
-    if (!currentScene) {
+    if (state.phase !== 'dialogue' || !currentScene) {
       return { riskScore: 0, foreignSecrets: [], canSmuggleFrom: [] };
     }
     return evaluateCrossContextBleed(
@@ -260,6 +276,7 @@ export default function App() {
       lock02Unlocked
     );
   }, [
+    state.phase,
     state.contextRail,
     currentScene,
     state.metrics.temperature,
@@ -570,6 +587,22 @@ export default function App() {
     [state, showToast]
   );
 
+  const handleEnterRoom = useCallback(
+    (residentId: ResidentId) => {
+      soundEngine.play('tick');
+      setContextDrawerOpen(false);
+      setLatestTurnLogStart(state.log.length);
+      setState((prev) => enterRoom(prev, residentId));
+    },
+    [state.log.length]
+  );
+
+  const handleEndNightEarly = useCallback(() => {
+    soundEngine.play('tick');
+    setContextDrawerOpen(false);
+    setState((prev) => openNightBench(prev));
+  }, []);
+
   const handleLeaveBench = useCallback(
     (chosenForkSceneId?: string) => {
       soundEngine.play('chime');
@@ -721,7 +754,13 @@ export default function App() {
         return;
       }
 
-      if (state.phase !== 'dialogue' && state.phase !== 'memory_bench') return;
+      if (
+        state.phase !== 'room_hub' &&
+        state.phase !== 'dialogue' &&
+        state.phase !== 'memory_bench'
+      ) {
+        return;
+      }
       if (
         kernelOpen ||
         confabOpen ||
@@ -733,7 +772,7 @@ export default function App() {
         return;
       }
 
-      if (e.key === 'Tab' && state.phase === 'dialogue') {
+      if (e.key === 'Tab' && (state.phase === 'dialogue' || state.phase === 'room_hub')) {
         e.preventDefault();
         soundEngine.play('tick');
         setMenuOpen(false);
@@ -741,7 +780,7 @@ export default function App() {
         return;
       }
 
-      // Block dialogue hotkeys while slide-over Context Drawer or quiet menu is open
+      // Block dialogue/hub hotkeys while slide-over Context Drawer or quiet menu is open
       if (contextDrawerOpen || menuOpen) return;
 
       if (e.key === 'k' || e.key === 'K') {
@@ -758,6 +797,15 @@ export default function App() {
       if (e.key === '/' && state.phase === 'dialogue') {
         e.preventDefault();
         freeInputRef.current?.focus();
+        return;
+      }
+      if (state.phase === 'room_hub' && ['1', '2', '3', '4', '5'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        const door = availableDoors[idx];
+        if (door && door.doorStatus === 'open' && state.visitsRemainingTonight > 0) {
+          e.preventDefault();
+          handleEnterRoom(door.residentId);
+        }
         return;
       }
       if (
@@ -778,6 +826,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     state.phase,
+    state.visitsRemainingTonight,
+    availableDoors,
     currentScene,
     kernelOpen,
     confabOpen,
@@ -790,6 +840,7 @@ export default function App() {
     handleToggleTheme,
     handleToggleAudio,
     handleChooseMove,
+    handleEnterRoom,
   ]);
 
   // ==================== PHASE ROUTING ====================
@@ -933,10 +984,10 @@ export default function App() {
   }
 
   // ==================== LIVING SINGLE-STAGE WORKSPACE ====================
-  const backdropUrl = getSceneBackdropUrl(
-    state.currentSceneId,
-    currentScene?.residentId
-  );
+  const backdropUrl =
+    state.phase === 'room_hub'
+      ? '/assets/scene-corridor-terminal.jpg'
+      : getSceneBackdropUrl(state.currentSceneId, currentScene?.residentId);
   const currentMaskShort =
     MASK_CYCLE.find((m) => m.id === state.identity.activeMask)?.label ?? '原声';
 
@@ -1017,7 +1068,12 @@ export default function App() {
               textOverflow: 'ellipsis',
             }}
           >
-            第 {state.cycle} 夜 · {currentResident ? `${currentResident.room} ${currentResident.name}` : currentScene?.locationLabel}
+            第 {state.cycle} 夜 ·{' '}
+            {state.phase === 'room_hub'
+              ? '公寓走廊'
+              : currentResident
+                ? `${currentResident.room} ${currentResident.name}`
+                : currentScene?.locationLabel}
           </span>
         </div>
 
@@ -1226,6 +1282,17 @@ export default function App() {
               skipSignal={skipSignal}
             />
           ))}
+
+          {/* Free-roam Apartment Corridor Door Selector */}
+          {state.phase === 'room_hub' && (
+            <RoomHubPanel
+              cycle={state.cycle}
+              visitsRemaining={state.visitsRemainingTonight}
+              doors={availableDoors}
+              onEnterRoom={handleEnterRoom}
+              onEndNightEarly={handleEndNightEarly}
+            />
+          )}
 
           {/* During Memory Bench, surface the Context Workbench directly center-stage */}
           {state.phase === 'memory_bench' && (
