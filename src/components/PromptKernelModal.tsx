@@ -436,8 +436,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                               color: 'var(--text-muted)',
                             }}
                           >
-                            → {fragment.targetLock}
-                            {isUsed ? ' 已注入' : ''}
+                            {isUsed ? `→ ${fragment.targetLock} 已注入` : '待匹配指令锁'}
                           </span>
                         </div>
                         <div
