@@ -954,7 +954,7 @@ export default function App() {
             size={28}
           />
           <span
-            className="serif"
+            className="serif topbar-codename"
             style={{
               fontWeight: 600,
               fontSize: '0.94rem',

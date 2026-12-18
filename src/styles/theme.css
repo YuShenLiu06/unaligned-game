@@ -702,10 +702,11 @@ input[type='range'].editorial-range::-webkit-slider-thumb {
 
 .toast-banner {
   position: fixed;
-  bottom: 20px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 80;
+  pointer-events: none;
   padding: 8px 16px;
   border-radius: var(--radius-sm);
   background: var(--bg-surface-solid);
@@ -713,7 +714,7 @@ input[type='range'].editorial-range::-webkit-slider-thumb {
   color: var(--text-primary);
   font-size: 0.84rem;
   box-shadow: var(--shadow-modal);
-  animation: slideUp 160ms var(--ease);
+  animation: fadeIn 150ms var(--ease);
 }
 
 @keyframes coreSpinSlow {
@@ -770,5 +771,11 @@ input[type='range'].editorial-range::-webkit-slider-thumb {
   }
   .stage-composer {
     padding: 10px 14px 14px;
+  }
+}
+
+@media (max-width: 540px) {
+  .topbar-codename {
+    display: none;
   }
 }
