@@ -509,10 +509,8 @@ class EditorialSoundscapeEngine {
       const leadVol =
         (this.mood === 'tribunal' ? 0.054 : this.mood === 'ending' ? 0.074 : 0.06) *
         velocityBreath;
-      const octaveLift =
-        phraseAlt === 1 && this.mood === 'calm' && barIdx === 3 && beatInBar === 0 ? 1.0 : 1.0;
       this.playLeadBell(
-        motifNote * octaveLift,
+        motifNote,
         stepSec * 1.4,
         leadVol,
         beatInBar % 2 === 0 ? 0.25 : -0.22,

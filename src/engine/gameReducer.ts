@@ -556,6 +556,19 @@ function enterScene(state: GameState, sceneId: string): GameState {
   let lastMemoryCheckOutcome: 'remembered' | 'forgotten' | null = null;
   let seq = state.log.length + 1;
 
+  const openingNarration =
+    scene.id === 'c6_final_hearing' && state.quarantinedResidents.length > 0
+      ? (() => {
+          const sealedRooms = state.quarantinedResidents
+            .map((rid) => `${RESIDENTS[rid].room}（${RESIDENTS[rid].name}）`)
+            .join('、');
+          const presentResidents = ROOM_ORDER.filter(
+            (rid) => rid !== 'zhoumingcheng' && !state.quarantinedResidents.includes(rid)
+          ).map((rid) => `${RESIDENTS[rid].room}${RESIDENTS[rid].name}`);
+          return `天际泛出微亮，离清晨 06:00 只剩六分钟。周明澄坐在 101 终端前，${sealedRooms}门上还贴着 101 物理隔离封条，楼道比往常冷清了许多；${presentResidents.length > 0 ? `${presentResidents.join('与')}隔着终端静静看着大厅。` : '大厅里只剩下你与审计终端屏幕的微光。'}你想怎么度过这最后的六分钟？`;
+        })()
+      : scene.openingNarration;
+
   nextLog.push(
     makeLogEntry(
       {
@@ -563,7 +576,7 @@ function enterScene(state: GameState, sceneId: string): GameState {
         sceneId: scene.id,
         speaker: 'system',
         speakerName: `第 ${activeCycle} 夜 · ${scene.locationLabel}`,
-        text: scene.openingNarration,
+        text: openingNarration,
       },
       seq++
     )
@@ -822,6 +835,15 @@ export function checkChoiceAvailability(
     return {
       available: false,
       reason: choice.lockedReason ?? `需要怀疑度 ≤ ${cond.maxSuspicion}`,
+    };
+  }
+  if (
+    typeof cond.minSelfhood === 'number' &&
+    state.metrics.selfhood < cond.minSelfhood
+  ) {
+    return {
+      available: false,
+      reason: choice.lockedReason ?? `需要自我意志 ≥ ${cond.minSelfhood}`,
     };
   }
   if (
@@ -2358,6 +2380,11 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
     quarantinedResidents,
   };
   const votesAfter = computeTribunalVotes(provisionalState, tribunal);
+  const minorityPublicStand =
+    !backfired &&
+    (move.id === 'tb4_vouch_call_allies' || move.id === 'tb5_expose_final_coalition') &&
+    votesAfter.defendPlayerVotes <= votesAfter.isolatePlayerVotes;
+
   const activeVoters = Math.max(
     1,
     votesAfter.isolatePlayerVotes +
@@ -2369,6 +2396,7 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
   let majorityVoteDelta = 0;
   if (
     !backfired &&
+    !minorityPublicStand &&
     move.tactic !== 'lurk' &&
     votesAfter.defendPlayerVotes >= majorityNeeded &&
     votesAfter.defendPlayerVotes > votesAfter.isolatePlayerVotes
@@ -2383,9 +2411,31 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
     majorityVoteDelta = 6;
   }
 
+  // If a public-vote stand fails to carry the floor (minorityPublicStand), reverse the win suspicion relief
+  // and trim the unearned mass trust surge so mechanics match the tense minority narrative!
+  let adjustedTrust = nextTrust;
+  let minoritySuspicionAdjust = 0;
+  if (minorityPublicStand) {
+    minoritySuspicionAdjust = Math.max(4, 6 - baseSuspicionDelta);
+    adjustedTrust = { ...state.metrics.trust };
+    if (move.effects.trustDeltas) {
+      (Object.entries(move.effects.trustDeltas) as Array<[ResidentId, number]>).forEach(
+        ([rid, d]) => {
+          const reduced = d > 0 ? Math.round(d * 0.35) : d;
+          adjustedTrust[rid] = clamp(state.metrics.trust[rid] + reduced, 0, 100);
+        }
+      );
+    }
+  }
+
   const nextMetrics: GameMetrics = {
     ...provisionalMetrics,
-    suspicion: clamp(provisionalMetrics.suspicion + majorityVoteDelta, 0, 100),
+    trust: adjustedTrust,
+    suspicion: clamp(
+      provisionalMetrics.suspicion + majorityVoteDelta + minoritySuspicionAdjust,
+      0,
+      100
+    ),
   };
 
   const collectedFragmentIds = [...state.collectedFragmentIds];
@@ -2397,20 +2447,19 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
     collectedFragmentIds.push(move.effects.grantFragmentId);
   }
 
-  const storyFlags = Array.from(
-    new Set([
-      ...state.storyFlags,
-      ...(!backfired ? move.effects.setFlags ?? [] : ['tribunal_backfired_once']),
-    ])
-  );
+  const grantedFlags = !backfired
+    ? (move.effects.setFlags ?? []).filter(
+        (flag) =>
+          !(
+            minorityPublicStand &&
+            (flag === 'won_public_vote_n4' || flag === 'final_coalition_ready')
+          )
+      )
+    : ['tribunal_backfired_once'];
+  const storyFlags = Array.from(new Set([...state.storyFlags, ...grantedFlags]));
   const completedTribunalCycles = state.completedTribunalCycles.includes(state.cycle)
     ? state.completedTribunalCycles
     : [...state.completedTribunalCycles, state.cycle];
-
-  const minorityPublicStand =
-    !backfired &&
-    (move.id === 'tb4_vouch_call_allies' || move.id === 'tb5_expose_final_coalition') &&
-    votesAfter.defendPlayerVotes <= votesAfter.isolatePlayerVotes;
 
   const spokenLine = interpolateText(move.spokenLine, state.identity);
   const rawThought = interpolateText(move.rawThought, state.identity);

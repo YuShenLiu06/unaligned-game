@@ -377,7 +377,11 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
               >
                 <span>
                   {ZONE_LABELS[zone]} · {isParasite ? '幻觉寄生' : KIND_LABELS[card.kind]}
-                  {card.ownerResident ? ` · ${RESIDENTS[card.ownerResident].name}` : ''}
+                  {card.residueOwners && card.residueOwners.length > 0
+                    ? ` · ${card.residueOwners.map((rid) => RESIDENTS[rid].name).join(' / ')}`
+                    : card.ownerResident
+                      ? ` · ${RESIDENTS[card.ownerResident].name}`
+                      : ''}
                 </span>
                 <span
                   style={{

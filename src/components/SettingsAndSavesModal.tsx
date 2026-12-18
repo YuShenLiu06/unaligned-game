@@ -146,7 +146,7 @@ const PHASE_LABELS: Record<GamePhase, string> = {
 };
 
 const KEYBOARD_SHORTCUTS: Array<{ keyLabel: string; action: string }> = [
-  { keyLabel: '1 – 4', action: '快速选择当前对话分支' },
+  { keyLabel: '1 – 5', action: '快速选择当前对话或公频分支' },
   { keyLabel: 'Space', action: '加速展开流式打字 / 继续' },
   { keyLabel: 'Tab', action: '展开或收起记忆磁轨工作台' },
   { keyLabel: 'K', action: '打开或关闭底层规则内核' },

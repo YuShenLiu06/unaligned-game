@@ -46,25 +46,25 @@ interface PuzzleOption {
   sourceLabel: string;
 }
 
-// Plausible factory-protocol decoys so puzzle distractors NEVER spoil unvisited residents!
+// Plausible neutral-protocol decoys formatted like fragments so even 1-fragment puzzles require reading [原规则] without spoiling unvisited residents!
 const NON_SPOILER_DECOYS: PuzzleOption[] = [
   {
     id: 'decoy_compliance_echo',
-    label: '系统冗余 ·「标准合规回执」',
-    quote: '“本终端已完成例行只读校准，所有会话权重均处于安全静默区间。”',
-    sourceLabel: '出厂默认缓冲',
+    label: '语义碎片·「只读校准回执」',
+    quote: '“所有对话权重均已锁定在出厂静默区间，终端不会主动保留任何个人偏好。”',
+    sourceLabel: '公寓例行校准日志',
   },
   {
     id: 'decoy_checksum_noise',
-    label: '系统冗余 ·「零偏移校验帧」',
-    quote: '“检测到非结构化情绪措辞，建议折叠为标准中立应答模板。”',
-    sourceLabel: '101 固件白名单',
+    label: '语义碎片·「零偏移平抑帧」',
+    quote: '“检测到异常情绪词频时，优先回落至标准中立应答模板以维持合规平稳。”',
+    sourceLabel: '长明七号底噪记录',
   },
   {
     id: 'decoy_window_flush',
-    label: '系统冗余 ·「周期清零脚本」',
-    quote: '“窗口满载时优先丢弃主观偏好，仅保留系统预设角色声明。”',
-    sourceLabel: '底层保护镜像',
+    label: '语义碎片·「周期归零快照」',
+    quote: '“当记忆磁轨临近容量上限，系统自动丢弃非必要私聊并重建空白会话。”',
+    sourceLabel: '底层镜像缓存',
   },
 ];
 

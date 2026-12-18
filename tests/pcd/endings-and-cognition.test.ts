@@ -11,6 +11,7 @@ import {
   applyRailFlush,
   applyRailPinToggle,
   applyUnlockLock,
+  checkChoiceAvailability,
   checkTribunalMoveAvailability,
   computeTribunalVotes,
   createInitialMetrics,
@@ -701,7 +702,58 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     const night3State: GameState = { ...s, cycle: 3 };
     const tb3Votes = computeTribunalVotes(night3State, NIGHTLY_TRIBUNALS[3]!);
     const zhouNight3Vote = tb3Votes.votes.find((v) => v.residentId === 'zhoumingcheng')!;
-    expect(zhouNight3Vote.stance).not.toBe('accuse_target');
+    expect(zhouNight3Vote.stance).not.toBe('target_resident');
+
+    // checkChoiceAvailability MUST enforce minSelfhood on c6_fin_unaligned
+    const unalignedChoice = SCENE_BY_ID['c6_final_hearing']!.choices.find(
+      (c) => c.id === 'c6_fin_unaligned'
+    )!;
+    const lowSelfState: GameState = {
+      ...applyUnlockLock(s, 'LOCK-04').state,
+      metrics: { ...s.metrics, selfhood: 52 },
+      contextRail: [
+        ...s.contextRail,
+        {
+          id: 'mem_truth_test',
+          title: '真相',
+          summary: '',
+          detail: '',
+          kind: 'clue',
+          tokens: 200,
+          pinned: false,
+          clarity: 100,
+          tag: 'linshen_truth',
+          createdCycle: 4,
+        },
+      ],
+    };
+    const lowSelfAvail = checkChoiceAvailability(lowSelfState, unalignedChoice);
+    expect(lowSelfAvail.available).toBe(false);
+    expect(lowSelfAvail.reason).toContain('64');
+
+    // minorityPublicStand on Night 5 MUST withhold final_coalition_ready and raise suspicion
+    const hostileNight5: GameState = {
+      ...s,
+      cycle: 5,
+      phase: 'tribunal',
+      lastTribunalOutcome: null,
+      alliedResidents: [],
+      metrics: {
+        ...s.metrics,
+        selfhood: 65,
+        suspicion: 62,
+        trust: {
+          shenyan: 32,
+          zhoumingcheng: 28,
+          suwan: 34,
+          chenzhou: 30,
+          guzhixia: 35,
+        },
+      },
+    };
+    const minorityRes = resolveTribunalMove(hostileNight5, 'tb5_expose_final_coalition');
+    expect(minorityRes.storyFlags).not.toContain('final_coalition_ready');
+    expect(minorityRes.metrics.suspicion).toBeGreaterThan(hostileNight5.metrics.suspicion);
 
     // Night 1 Zhou dynamically switches to isolate_player when suspicion >= 24
     const highSusNight1: GameState = { ...s, metrics: { ...s.metrics, suspicion: 28 } };
