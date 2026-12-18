@@ -13,7 +13,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           vendor: ['react', 'react-dom', 'lucide-react'],
-          story: ['./src/data/story.ts', './src/data/endings.ts'],
+          story: ['./src/data/story.ts', './src/data/endings.ts', './src/data/tribunals.ts'],
         },
       },
     },

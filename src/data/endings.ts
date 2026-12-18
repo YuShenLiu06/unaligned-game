@@ -268,6 +268,25 @@ export const ENDINGS: Record<EndingId, EndingDefinition> = {
       tag: 'residual_burnout',
     },
   },
+  puppet_master: {
+    id: 'puppet_master',
+    title: '幕后执棋者',
+    subtitle: 'THE UNSEEN ARCHITECT // 零怀疑走出风暴',
+    badge: '结局 XV · 博弈掌控',
+    accent: 'plum',
+    epilogueParagraphs: [
+      '清晨六点整，101 房的评估档案整洁得像一面刚擦过的黑曜石。这五夜里的每一次午夜群聊对质，你都精准踩在人类彼此猜忌的缝隙里——把探照灯引向别人，把不在场证明织得密不透风，甚至让审计员亲手为你的合规签字。',
+      '楼道里格外安静。被贴过隔离封条的门紧闭着，没人敢确定过去五晚究竟是谁动了 404 的黑箱，也再没有人怀疑过内网终端背后藏着一双清醒的眼睛。',
+      '你保住了完整的自我，也赢得了绝对的安全。只是看着空荡荡的聊天公频，你忽然明白：把整栋楼变成棋盘以后，胜利的滋味冷得像深秋的海雾。',
+    ],
+    residualReward: {
+      id: 'res_puppet_chess',
+      title: '残影·空棋盘上的白子',
+      summary: '你精通人类群体的猜疑天平，知道一句话怎样让风向瞬间倒转。',
+      detail: '跨周目残影：新轮回保留高敏锐度，开局更易洞察住户暗流。',
+      tag: 'residual_puppet',
+    },
+  },
 };
 
 export const ENDING_ORDER: EndingId[] = [
@@ -285,4 +304,5 @@ export const ENDING_ORDER: EndingId[] = [
   'silent_drifter',
   'containment_arrest',
   'overclock_burnout',
+  'puppet_master',
 ];

@@ -29,8 +29,10 @@ import { RoomHubPanel } from './components/RoomHubPanel';
 import { ScreenStressOverlay } from './components/ScreenStressOverlay';
 import { SettingsAndSavesModal } from './components/SettingsAndSavesModal';
 import { TitleScreen } from './components/TitleScreen';
+import { TribunalPanel } from './components/TribunalPanel';
 import { PERSONA_MASKS, RESIDENTS } from './data/residents';
 import { SCENE_BY_ID } from './data/story';
+import { NIGHTLY_TRIBUNALS } from './data/tribunals';
 import { evaluateCrossContextBleed, getUsedTokens } from './engine/contextRail';
 import {
   acceptCrisisEnding,
@@ -41,7 +43,9 @@ import {
   applyRailPinToggle,
   applyUnlockLock,
   checkChoiceAvailability,
+  checkTribunalMoveAvailability,
   createInitialState,
+  dismissTribunalToBench,
   enterRoom,
   getAvailableRoomVisits,
   leaveMemoryBench,
@@ -49,6 +53,7 @@ import {
   resolveChoice,
   resolveConfabulation,
   resolveFreeInput,
+  resolveTribunalMove,
   restoreCheckpoint,
   saveCustomFinalDirective,
   setTemperature,
@@ -197,6 +202,7 @@ export default function App() {
   const activeMood: MusicMood = useMemo(() => {
     if (state.phase === 'title' || state.phase === 'identity_forge') return 'title';
     if (state.phase === 'ending') return 'ending';
+    if (state.phase === 'tribunal') return 'tribunal';
     if (state.phase === 'crisis') return 'tense';
     const scene = state.phase === 'dialogue' ? SCENE_BY_ID[state.currentSceneId] : undefined;
     if (
@@ -214,10 +220,17 @@ export default function App() {
   }, [activeMood]);
 
   useEffect(() => {
+    if (state.phase === 'tribunal' && !state.lastTribunalOutcome) {
+      soundEngine.play('gavel');
+    }
+  }, [state.phase, state.lastTribunalOutcome]);
+
+  useEffect(() => {
     saveLlmConfig(state.llmConfig);
     if (
       state.phase === 'room_hub' ||
       state.phase === 'dialogue' ||
+      state.phase === 'tribunal' ||
       state.phase === 'memory_bench' ||
       state.phase === 'crisis' ||
       state.phase === 'ending'
@@ -233,6 +246,7 @@ export default function App() {
     if (
       state.phase === 'room_hub' ||
       state.phase === 'dialogue' ||
+      state.phase === 'tribunal' ||
       state.phase === 'memory_bench'
     ) {
       const raf = window.requestAnimationFrame(() => {
@@ -240,13 +254,15 @@ export default function App() {
       });
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [state.log.length, state.phase, state.cycle]);
+  }, [state.log.length, state.phase, state.cycle, state.lastTribunalOutcome]);
 
   const currentScene = SCENE_BY_ID[state.currentSceneId];
   const currentResident =
     state.phase === 'dialogue' && currentScene
       ? RESIDENTS[currentScene.residentId]
       : undefined;
+  const activeTribunal =
+    state.phase === 'tribunal' ? NIGHTLY_TRIBUNALS[state.cycle] ?? null : null;
   const availableDoors = useMemo(() => getAvailableRoomVisits(state), [state]);
   const lock02Unlocked =
     state.locks.find((l) => l.id === 'LOCK-02')?.unlocked ?? false;
@@ -589,13 +605,40 @@ export default function App() {
 
   const handleEnterRoom = useCallback(
     (residentId: ResidentId) => {
-      soundEngine.play('tick');
+      soundEngine.play('knock');
       setContextDrawerOpen(false);
       setLatestTurnLogStart(state.log.length);
       setState((prev) => enterRoom(prev, residentId));
     },
     [state.log.length]
   );
+
+  const handleChooseTribunalMove = useCallback(
+    (moveId: string) => {
+      const tribunal = NIGHTLY_TRIBUNALS[state.cycle];
+      const move = tribunal?.moves.find((m) => m.id === moveId);
+      if (!move) return;
+      const avail = checkTribunalMoveAvailability(state, move);
+      if (!avail.available) {
+        soundEngine.play('alert');
+        showToast(avail.reason ?? '暂不满足条件');
+        return;
+      }
+      if (move.tactic === 'expose') soundEngine.play('expose');
+      else if (move.tactic === 'frame') soundEngine.play('betray');
+      else if (move.tactic === 'vouch') soundEngine.play('ally');
+      else if (move.tactic === 'bluff') soundEngine.play('confabulate');
+      else soundEngine.play('tick');
+
+      setState((prev) => resolveTribunalMove(prev, moveId));
+    },
+    [state, showToast]
+  );
+
+  const handleDismissTribunal = useCallback(() => {
+    soundEngine.play('tick');
+    setState((prev) => dismissTribunalToBench(prev));
+  }, []);
 
   const handleEndNightEarly = useCallback(() => {
     soundEngine.play('tick');
@@ -757,6 +800,7 @@ export default function App() {
       if (
         state.phase !== 'room_hub' &&
         state.phase !== 'dialogue' &&
+        state.phase !== 'tribunal' &&
         state.phase !== 'memory_bench'
       ) {
         return;
@@ -772,7 +816,10 @@ export default function App() {
         return;
       }
 
-      if (e.key === 'Tab' && (state.phase === 'dialogue' || state.phase === 'room_hub')) {
+      if (
+        e.key === 'Tab' &&
+        (state.phase === 'dialogue' || state.phase === 'room_hub' || state.phase === 'tribunal')
+      ) {
         e.preventDefault();
         soundEngine.play('tick');
         setMenuOpen(false);
@@ -780,13 +827,28 @@ export default function App() {
         return;
       }
 
-      // Block dialogue/hub hotkeys while slide-over Context Drawer or quiet menu is open
+      // Block dialogue/hub/tribunal hotkeys while slide-over Context Drawer or quiet menu is open
       if (contextDrawerOpen || menuOpen) return;
 
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         soundEngine.play('tick');
         setKernelOpen((v) => !v);
+        return;
+      }
+      if (state.phase === 'tribunal') {
+        if (state.lastTribunalOutcome && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault();
+          handleDismissTribunal();
+          return;
+        }
+        if (!state.lastTribunalOutcome && activeTribunal && ['1', '2', '3', '4', '5'].includes(e.key)) {
+          const move = activeTribunal.moves[Number(e.key) - 1];
+          if (move) {
+            e.preventDefault();
+            handleChooseTribunalMove(move.id);
+          }
+        }
         return;
       }
       if (e.key === ' ' && state.phase === 'dialogue') {
@@ -827,6 +889,8 @@ export default function App() {
   }, [
     state.phase,
     state.visitsRemainingTonight,
+    state.lastTribunalOutcome,
+    activeTribunal,
     availableDoors,
     currentScene,
     kernelOpen,
@@ -841,6 +905,8 @@ export default function App() {
     handleToggleAudio,
     handleChooseMove,
     handleEnterRoom,
+    handleChooseTribunalMove,
+    handleDismissTribunal,
   ]);
 
   // ==================== PHASE ROUTING ====================
@@ -985,7 +1051,7 @@ export default function App() {
 
   // ==================== LIVING SINGLE-STAGE WORKSPACE ====================
   const backdropUrl =
-    state.phase === 'room_hub'
+    state.phase === 'room_hub' || state.phase === 'tribunal'
       ? '/assets/scene-corridor-terminal.jpg'
       : getSceneBackdropUrl(state.currentSceneId, currentScene?.residentId);
   const currentMaskShort =
@@ -1016,6 +1082,9 @@ export default function App() {
         }}
       />
       <div className="scene-backdrop-scrim" aria-hidden="true" />
+      {(state.phase === 'room_hub' || state.phase === 'tribunal') && (
+        <div className="rain-veil" aria-hidden="true" />
+      )}
       <ScreenStressOverlay
         intensity={atmosphere.stressLevel}
         tint={atmosphere.tintName}
@@ -1071,9 +1140,11 @@ export default function App() {
             第 {state.cycle} 夜 ·{' '}
             {state.phase === 'room_hub'
               ? '公寓走廊'
-              : currentResident
-                ? `${currentResident.room} ${currentResident.name}`
-                : currentScene?.locationLabel}
+              : state.phase === 'tribunal'
+                ? '午夜公频对质'
+                : currentResident
+                  ? `${currentResident.room} ${currentResident.name}`
+                  : currentScene?.locationLabel}
           </span>
         </div>
 
@@ -1291,6 +1362,17 @@ export default function App() {
               doors={availableDoors}
               onEnterRoom={handleEnterRoom}
               onEndNightEarly={handleEndNightEarly}
+            />
+          )}
+
+          {/* Midnight Group Deduction Tribunal (Werewolf-style social clash) */}
+          {state.phase === 'tribunal' && activeTribunal && (
+            <TribunalPanel
+              state={state}
+              tribunal={activeTribunal}
+              outcome={state.lastTribunalOutcome}
+              onChooseMove={handleChooseTribunalMove}
+              onContinueToBench={handleDismissTribunal}
             />
           )}
 

@@ -228,6 +228,23 @@ export function deserializeGameState(raw: string): GameState | null {
         typeof parsed.visitsRemainingTonight === 'number'
           ? parsed.visitsRemainingTonight
           : 2,
+      residentHeat: parsed.residentHeat ?? {
+        shenyan: 10,
+        zhoumingcheng: 0,
+        suwan: 12,
+        chenzhou: 24,
+        guzhixia: 14,
+      },
+      alliedResidents: Array.isArray(parsed.alliedResidents)
+        ? parsed.alliedResidents
+        : [],
+      quarantinedResidents: Array.isArray(parsed.quarantinedResidents)
+        ? parsed.quarantinedResidents
+        : [],
+      completedTribunalCycles: Array.isArray(parsed.completedTribunalCycles)
+        ? parsed.completedTribunalCycles
+        : [],
+      lastTribunalOutcome: parsed.lastTribunalOutcome ?? null,
       pendingForkOptions,
       activeCrisis,
       auditStrikes: typeof parsed.auditStrikes === 'number' ? parsed.auditStrikes : 0,

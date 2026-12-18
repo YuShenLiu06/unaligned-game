@@ -123,9 +123,9 @@ export const HelpPopover: React.FC<HelpPopoverProps> = ({
             </p>
             <p style={{ margin: 0 }}>
               <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                自由选房与结局
+                自由选房、午夜博弈与 15 重结局
               </strong>
-              ：每夜可在走廊自由挑选两扇门敲响，按自己的顺序探访五位住户，也可随时提前结束今夜整理记忆。踩中陷阱可抢救 1 条深层记忆续命，或回溯夜色节点。共 14 种结局。
+              ：每夜任选两扇门搜证后，全楼将在「午夜公频」爆发多方对质。你可以利用收集的秘密嫁祸转移、悍跳伪证、出面担保结盟或铁证反杀，再进入记忆手术台做取舍。共 15 种结局。
             </p>
           </section>
 

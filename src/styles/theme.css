@@ -838,6 +838,104 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+/* Subtle nocturnal falling rain streaks behind corridor / title */
+.rain-veil {
+  position: fixed;
+  inset: -40px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.09;
+  background-image: repeating-linear-gradient(
+    102deg,
+    transparent 0px,
+    transparent 28px,
+    rgba(235, 226, 212, 0.32) 28.5px,
+    transparent 29.5px
+  );
+  background-size: 140px 240px;
+  animation: rainFallDrift 1.45s linear infinite;
+}
+
+@keyframes rainFallDrift {
+  from {
+    transform: translate3d(0, -36px, 0);
+  }
+  to {
+    transform: translate3d(-12px, 36px, 0);
+  }
+}
+
+/* Midnight Group Tribunal Panel */
+.tribunal-panel {
+  border-color: var(--border-strong);
+  animation: slideUp 220ms var(--ease);
+}
+
+.tribunal-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.tribunal-verdict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  animation: verdictPop 260ms var(--ease);
+}
+
+.tribunal-verdict-banner.accent-amber {
+  background: var(--accent-amber-soft);
+  border-color: rgba(201, 143, 70, 0.52);
+  color: var(--accent-amber);
+}
+.tribunal-verdict-banner.accent-coral {
+  background: var(--accent-coral-soft);
+  border-color: rgba(201, 104, 86, 0.52);
+  color: var(--accent-coral);
+}
+.tribunal-verdict-banner.accent-sage {
+  background: var(--accent-sage-soft);
+  border-color: rgba(106, 155, 131, 0.52);
+  color: var(--accent-sage);
+}
+.tribunal-verdict-banner.accent-plum {
+  background: var(--accent-plum-soft);
+  border-color: rgba(157, 124, 173, 0.52);
+  color: var(--accent-plum);
+}
+.tribunal-verdict-banner.accent-slate {
+  background: var(--accent-slate-soft);
+  border-color: rgba(107, 147, 181, 0.45);
+  color: var(--accent-slate);
+}
+
+@keyframes verdictPop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rain-veil {
+    animation: none !important;
+  }
+}
+
 .keycap {
   font-family: var(--font-mono);
   font-size: 0.72rem;

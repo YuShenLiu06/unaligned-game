@@ -13,14 +13,20 @@ export type SoundCue =
   | 'alert'
   | 'unlock'
   | 'confabulate'
-  | 'chime';
+  | 'chime'
+  | 'knock'
+  | 'gavel'
+  | 'expose'
+  | 'betray'
+  | 'ally';
 
-export type MusicMood = 'title' | 'calm' | 'tense' | 'ending';
+export type MusicMood = 'title' | 'calm' | 'tense' | 'tribunal' | 'ending';
 
 export const MOOD_LABELS: Record<MusicMood, { title: string; subtitle: string }> = {
   title: { title: '雨夜序曲', subtitle: '秋雨 · 暖电钢 Amaj9' },
   calm: { title: '长明暖灯', subtitle: '深夜公寓 · 慢板爵士电钢' },
   tense: { title: '零点审计', subtitle: '101 终端 · 低频脉冲与怀表滴答' },
+  tribunal: { title: '午夜对质', subtitle: '群聊暗涌 · 心跳低频与小九悬疑' },
   ending: { title: '清晨六点', subtitle: '黎明微光 · 共振大七和弦' },
 };
 
@@ -43,6 +49,12 @@ const PROGRESSIONS: Record<MusicMood, number[][]> = {
     [116.54, 174.61, 220.0, 261.63, 293.66], // Bbmaj9
     [196.0, 233.08, 293.66, 349.23, 440.0], // Gm9
     [110.0, 164.81, 196.0, 293.66, 329.63], // A7sus4
+  ],
+  tribunal: [
+    [130.81, 155.56, 196.0, 233.08, 293.66], // Cm9 noir tension
+    [103.83, 155.56, 196.0, 246.94, 293.66], // Abmaj7#11 suspense
+    [174.61, 207.65, 261.63, 311.13, 392.0], // Fm9 interrogation
+    [98.0, 146.83, 174.61, 207.65, 261.63], // G7b9sus unresolved
   ],
   ending: [
     [261.63, 329.63, 392.0, 493.88, 587.33], // Cmaj9 high
@@ -305,6 +317,9 @@ class EditorialSoundscapeEngine {
         this.playRhodesVoice(pick, 2.2, 0.085, -0.2);
         if (this.mood === 'tense') {
           this.playSubtleWatchTick();
+        } else if (this.mood === 'tribunal') {
+          this.playSubtleHeartbeat();
+          if (beatInBar === 2) this.playSubtleWatchTick();
         }
       } else {
         // Breath / passing bell tone on beat 4
@@ -314,6 +329,9 @@ class EditorialSoundscapeEngine {
         }
         if (this.mood === 'tense') {
           this.playSubtleWatchTick();
+        } else if (this.mood === 'tribunal') {
+          this.playSubtleHeartbeat();
+          if (beatInBar === 2) this.playSubtleWatchTick();
         }
       }
 
@@ -410,6 +428,28 @@ class EditorialSoundscapeEngine {
     gain.connect(this.bgmGain);
     osc.start(now);
     osc.stop(now + 0.03);
+  }
+
+  private playSubtleHeartbeat(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.bgmGain) return;
+    const now = ctx.currentTime;
+    const strike = (offset: number, vol: number, freq: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(36, now + offset + 0.14);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.linearRampToValueAtTime(vol, now + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + offset + 0.16);
+      osc.connect(gain);
+      gain.connect(this.bgmGain!);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.18);
+    };
+    strike(0, 0.14, 72);
+    strike(0.19, 0.09, 62);
   }
 
   private playSfxTone(
@@ -525,6 +565,36 @@ class EditorialSoundscapeEngine {
       case 'chime':
         this.playSfxTone(523.25, 523.25, 0.28, 0.06, 'sine', 0);
         this.playSfxTone(659.25, 659.25, 0.36, 0.055, 'sine', 0.08);
+        break;
+      case 'knock':
+        // Authentic warm double wooden apartment door knock
+        this.playSfxTone(165, 72, 0.075, 0.11, 'triangle', 0);
+        this.playSfxTone(152, 68, 0.08, 0.095, 'triangle', 0.135);
+        break;
+      case 'gavel':
+        // Deep tribunal opening resonance + metallic tension ping
+        this.playSfxTone(130.81, 65.41, 0.32, 0.12, 'triangle', 0);
+        this.playSfxTone(622.25, 587.33, 0.28, 0.055, 'sine', 0.05);
+        break;
+      case 'expose':
+        // High-dopamine counter-expose harmonic surge
+        this.playSfxTone(392.0, 392.0, 0.22, 0.07, 'triangle', 0);
+        this.playSfxTone(493.88, 493.88, 0.26, 0.075, 'sine', 0.055);
+        this.playSfxTone(587.33, 587.33, 0.32, 0.08, 'sine', 0.11);
+        this.playSfxTone(783.99, 783.99, 0.44, 0.085, 'sine', 0.165);
+        this.playSfxTone(987.77, 987.77, 0.56, 0.07, 'sine', 0.22);
+        break;
+      case 'betray':
+        // Cold descending tritone & sub-drop when framing a neighbor
+        this.playSfxTone(311.13, 220.0, 0.28, 0.085, 'triangle', 0);
+        this.playSfxTone(185.0, 92.5, 0.42, 0.09, 'sine', 0.09);
+        break;
+      case 'ally':
+        // Warm golden alliance chord swell
+        this.playSfxTone(329.63, 329.63, 0.32, 0.07, 'sine', 0);
+        this.playSfxTone(415.3, 415.3, 0.36, 0.07, 'sine', 0.065);
+        this.playSfxTone(493.88, 493.88, 0.42, 0.075, 'sine', 0.13);
+        this.playSfxTone(659.25, 659.25, 0.54, 0.075, 'sine', 0.195);
         break;
     }
   }

@@ -15,6 +15,7 @@ const STATUS_TEXT: Record<Exclude<RoomDoorOption['doorStatus'], 'open'>, string>
   visited_tonight: '今晚已访',
   locked: '暂未回楼',
   quiet_done: '已熄灯',
+  quarantined: '101 隔离封条',
 };
 
 export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
@@ -52,6 +53,22 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
           今晚剩余 {visitsRemaining} 次拜访
         </span>
       </div>
+
+      {cycle === 1 && visitsRemaining === 2 && (
+        <div
+          className="mono"
+          style={{
+            fontSize: '0.73rem',
+            color: 'var(--text-secondary)',
+            padding: '7px 10px',
+            borderRadius: 6,
+            background: 'var(--bg-surface-soft)',
+            borderLeft: '2px solid var(--accent-amber)',
+          }}
+        >
+          今夜流程：① 任选两扇门敲响搜证 → ② 午夜公频群聊博弈（嫁祸 / 担保 / 铁证反杀） → ③ 整理记忆入夜
+        </div>
+      )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {doors.map((door, idx) => {
@@ -110,9 +127,31 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
                   {door.doorStatus !== 'open' && (
                     <span
                       className="mono"
-                      style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}
+                      style={{
+                        fontSize: '0.7rem',
+                        color:
+                          door.doorStatus === 'quarantined'
+                            ? 'var(--accent-coral)'
+                            : 'var(--text-muted)',
+                      }}
                     >
                       · {STATUS_TEXT[door.doorStatus]}
+                    </span>
+                  )}
+                  {door.doorStatus === 'open' && door.isAlly && (
+                    <span
+                      className="mono"
+                      style={{ fontSize: '0.68rem', color: 'var(--accent-sage)' }}
+                    >
+                      · 秘密盟友
+                    </span>
+                  )}
+                  {door.doorStatus === 'open' && !door.isAlly && (door.heat ?? 0) >= 40 && (
+                    <span
+                      className="mono"
+                      style={{ fontSize: '0.68rem', color: 'var(--accent-coral)' }}
+                    >
+                      · 101 盯防
                     </span>
                   )}
                 </div>

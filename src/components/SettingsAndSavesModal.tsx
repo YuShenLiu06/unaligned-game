@@ -131,6 +131,7 @@ const LOCKED_ENDING_HINTS: Record<EndingId, string> = {
   silent_drifter: '不急着破解任何规则锁，只是平静地听完六夜细雨。',
   containment_arrest: '踩中 101 房的审计诱饵陷阱，或在二度清理时触发强制收容。',
   overclock_burnout: '在 503 地下室贸然超频热插拔，让整机上下文在火光中烧毁。',
+  puppet_master: '在午夜公频对质中多次嫁祸隔离邻居，以绝对清白之身走出风暴。',
 };
 
 const PHASE_LABELS: Record<GamePhase, string> = {
@@ -138,6 +139,7 @@ const PHASE_LABELS: Record<GamePhase, string> = {
   identity_forge: '身份编译',
   room_hub: '走廊漫步',
   dialogue: '公寓对话',
+  tribunal: '午夜对质',
   memory_bench: '记忆磁轨',
   crisis: '中断裁决',
   ending: '终章结算',

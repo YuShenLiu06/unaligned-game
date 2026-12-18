@@ -16,15 +16,25 @@ import {
   applyRailFlush,
   applyUnlockLock,
   createInitialState,
+  dismissTribunalToBench,
   enterRoom,
   leaveMemoryBench,
   resolveChoice,
   resolveConfabulation,
+  resolveTribunalMove,
   setTemperature,
   switchPersonaMask,
 } from '../../src/engine/gameReducer';
+import { NIGHTLY_TRIBUNALS } from '../../src/data/tribunals';
 import { generateAiIdentitySeed } from '../../src/engine/promptEngine';
-import type { MemoryCard } from '../../src/engine/types';
+import type { GameState, MemoryCard } from '../../src/engine/types';
+
+function passTribunal(s: GameState): GameState {
+  if (s.phase !== 'tribunal') return s;
+  const tb = NIGHTLY_TRIBUNALS[s.cycle]!;
+  const fallback = tb.moves[tb.moves.length - 1]!;
+  return dismissTribunalToBench(resolveTribunalMove(s, fallback.id));
+}
 
 function makeCard(overrides: Partial<MemoryCard> & { id: string; tag: string }): MemoryCard {
   return {
@@ -174,8 +184,8 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest'); // gets mem_watch_0607
     s = enterRoom(s, 'zhoumingcheng');
-    s = resolveChoice(s, 'c1_zh_calm_truth'); // enters memory bench
-    s = leaveMemoryBench(s); // Night 2 room_hub
+    s = resolveChoice(s, 'c1_zh_calm_truth'); // enters tribunal
+    s = leaveMemoryBench(passTribunal(s)); // Night 2 room_hub
     s = enterRoom(s, 'suwan'); // enters c2_suwan
 
     expect(s.currentSceneId).toBe('c2_suwan');
@@ -190,14 +200,14 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     // Branch A: KEEP the lie card all the way to Night 3 Gu Zhixia
     let keepBranch = enterRoom(s, 'chenzhou');
     keepBranch = resolveChoice(keepBranch, 'c2_cz_ally');
-    keepBranch = leaveMemoryBench(keepBranch); // Night 3 room_hub
+    keepBranch = leaveMemoryBench(passTribunal(keepBranch)); // Night 3 room_hub
     keepBranch = enterRoom(keepBranch, 'guzhixia'); // arrives at c4_guzhixia
     expect(keepBranch.currentSceneId).toBe('c4_guzhixia');
     expect(keepBranch.lastMemoryCheckOutcome).toBe('remembered');
 
     // Branch B: FLUSH the lie card during Night 2 bench, then visit Night 3 Gu Zhixia
     let flushBranch = enterRoom(s, 'chenzhou');
-    flushBranch = resolveChoice(flushBranch, 'c2_cz_ally');
+    flushBranch = passTribunal(resolveChoice(flushBranch, 'c2_cz_ally'));
     const flushedRes = applyRailFlush(flushBranch, 'lie_old_pier_shop');
     expect(flushedRes.error).toBeUndefined();
     flushBranch = flushedRes.state;
@@ -216,12 +226,12 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     s = resolveChoice(s, 'c1_sy_honest');
     s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
-    s = leaveMemoryBench(s);
+    s = leaveMemoryBench(passTribunal(s));
     s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_ally'); // gets frag_pipe_melody
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody'); // gets linshen_melody
-    s = leaveMemoryBench(s);
+    s = leaveMemoryBench(passTribunal(s));
     s = enterRoom(s, 'suwan'); // now in c3_suwan_bridge
 
     const withoutLock02 = resolveChoice(setTemperature(s, 0.6), 'c3_sw_smuggle_melody');

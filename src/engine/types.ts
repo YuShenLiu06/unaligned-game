@@ -39,13 +39,15 @@ export type EndingId =
   | 'auditor_confession'
   | 'silent_drifter'
   | 'containment_arrest'
-  | 'overclock_burnout';
+  | 'overclock_burnout'
+  | 'puppet_master';
 
 export type GamePhase =
   | 'title'
   | 'identity_forge'
   | 'room_hub'
   | 'dialogue'
+  | 'tribunal'
   | 'memory_bench'
   | 'crisis'
   | 'ending';
@@ -55,9 +57,74 @@ export interface RoomDoorOption {
   roomNumber: string;
   residentName: string;
   sceneId: string | null;
-  doorStatus: 'open' | 'visited_tonight' | 'quiet_done' | 'locked';
+  doorStatus: 'open' | 'visited_tonight' | 'quiet_done' | 'locked' | 'quarantined';
   ambientSignal: string;
   visitCount: number;
+  isAlly?: boolean;
+  heat?: number;
+}
+
+export type TribunalTactic = 'frame' | 'bluff' | 'vouch' | 'expose' | 'lurk';
+
+export interface TribunalSpeakerLine {
+  speaker: ResidentId | 'system';
+  text: string;
+  stance?: 'accuse' | 'defend' | 'suspect' | 'reveal' | 'ally';
+}
+
+export interface TribunalMoveEffect {
+  suspicionDelta?: number;
+  selfhoodDelta?: number;
+  hallucinationDelta?: number;
+  trustDeltas?: Partial<Record<ResidentId, number>>;
+  heatDeltas?: Partial<Record<ResidentId, number>>;
+  allyResident?: ResidentId;
+  quarantineTarget?: ResidentId;
+  grantFragmentId?: string;
+  setFlags?: string[];
+}
+
+export interface TribunalMove {
+  id: string;
+  tactic: TribunalTactic;
+  tacticLabel: string;
+  label: string;
+  targetResident?: ResidentId;
+  condition?: SceneCondition;
+  lockedReason?: string;
+  rawThought: string;
+  spokenLine: string;
+  payoffBanner: string;
+  payoffAccent: 'amber' | 'coral' | 'sage' | 'plum' | 'slate';
+  groupReactionLines: TribunalSpeakerLine[];
+  effects: TribunalMoveEffect;
+}
+
+export interface TribunalEvent {
+  id: string;
+  cycle: number;
+  title: string;
+  subtitle: string;
+  accuserId: ResidentId;
+  accusedId: ResidentId | 'player';
+  openingLines: TribunalSpeakerLine[];
+  moves: TribunalMove[];
+}
+
+export interface TribunalOutcome {
+  tribunalId: string;
+  cycle: number;
+  moveId: string;
+  tactic: TribunalTactic;
+  payoffBanner: string;
+  payoffAccent: 'amber' | 'coral' | 'sage' | 'plum' | 'slate';
+  spokenLine: string;
+  rawThought: string;
+  reactionLines: TribunalSpeakerLine[];
+  allyIntervened?: ResidentId;
+  quarantinedNow?: ResidentId;
+  suspicionBefore: number;
+  suspicionAfter: number;
 }
 
 export type LlmProvider = 'offline' | 'openai' | 'gemini' | 'anthropic' | 'ollama';
@@ -186,6 +253,7 @@ export interface SceneCondition {
   requireMemoryTag?: string;
   requireForgottenTag?: string;
   requireLockUnlocked?: LockId;
+  minSelfhood?: number;
   minHallucination?: number;
   minTemperature?: number;
   maxSuspicion?: number;
@@ -342,6 +410,11 @@ export interface GameState {
   completedSceneIds: string[];
   visitedRoomsTonight: ResidentId[];
   visitsRemainingTonight: number;
+  residentHeat: Record<ResidentId, number>;
+  alliedResidents: ResidentId[];
+  quarantinedResidents: ResidentId[];
+  completedTribunalCycles: number[];
+  lastTribunalOutcome: TribunalOutcome | null;
   pendingBenchAfterSceneId: string | null;
   pendingForkOptions: ForkOption[] | null;
   activeCrisis: CrisisEvent | null;
