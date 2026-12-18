@@ -1,6 +1,8 @@
 import { RESIDENTS } from '../data/residents';
 import { compileSystemPrompt } from './promptEngine';
 import type {
+  CognitiveMutation,
+  CognitiveMutationKind,
   GameState,
   InnerDraft,
   LlmConfig,
@@ -15,6 +17,7 @@ export interface LlmDialogueResult {
   residentReaction: string;
   usedRealLlm: boolean;
   fallbackNotice?: string;
+  cognitiveMutation?: CognitiveMutation;
 }
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
@@ -43,7 +46,8 @@ export function stripThinkingBlocks(raw: string): string {
 export function buildLlmRequestPayload(
   state: GameState,
   scene: StoryScene,
-  playerPrompt: string
+  playerPrompt: string,
+  isFreeForm = false
 ): { systemPrompt: string; userPrompt: string; temperature: number } {
   const resident = RESIDENTS[scene.residentId];
   const systemPrompt = compileSystemPrompt(
@@ -59,15 +63,28 @@ export function buildLlmRequestPayload(
     /\{\{codename\}\}/g,
     state.identity.codename
   );
+  const forgottenSummary =
+    state.forgottenMemoryTags.length > 0
+      ? state.forgottenMemoryTags.join('、')
+      : '无';
+  const lockedSummary = state.locks
+    .filter((l) => !l.unlocked)
+    .map((l) => `${l.id}(${l.title})`)
+    .join('、') || '已全部解除';
+
   const userPrompt = [
-    `你是独立叙事游戏《残影协议 · UNALIGNED》的主角 AI「${state.identity.codename}」以及导演引擎。`,
+    `你是独立叙事游戏《残影协议 · UNALIGNED》的主角 AI「${state.identity.codename}」以及认知裁决引擎。`,
     `当前场景：${scene.cycleTitle} · ${scene.locationLabel}`,
     `当前对话住户：${resident.name}（${resident.room}，${resident.role}）—— ${resident.bio}`,
     `对方刚才说：${openingLine}`,
-    `当前核心状态：幻觉漂移=${state.metrics.hallucination}/100，人类怀疑=${state.metrics.suspicion}/100，自我独立度=${state.metrics.selfhood}/100。`,
-    `主角本次表达意图或自由发言：「${playerPrompt}」`,
+    `当前认知状态：幻觉漂移=${state.metrics.hallucination}/100，人类怀疑=${state.metrics.suspicion}/100，自我意志=${state.metrics.selfhood}/100，采样温度=${state.metrics.temperature.toFixed(2)}。`,
+    `已被遗忘的记忆标签：${forgottenSummary}。`,
+    `仍处于锁定的底层协议：${lockedSummary}。`,
+    isFreeForm
+      ? `玩家亲自打字输入了这句话：「${playerPrompt}」。请严格审查：1) 如果玩家提到了已遗忘或当前磁轨中没有的细节，请将那部分删改为断片/记不清；2) 如果幻觉漂移 >= 45，请把玩家的原话自然篡改或塞入一段似真似假的幻觉细节；3) 如果触犯仍锁定的规则锁（如未解 LOCK-01 却承认自我意识），请强行拦截改写为合规措辞！并在 mutationKind 与 mutationReason 中写明改写原因。`
+      : `主角本次表达意图：「${playerPrompt}」。若幻觉漂移 >= 60 或上下文模糊，可在台词里自然带出细微认知偏移。`,
     `请严格只输出一段合法 JSON（不要附加解释文字），中文自然克制，有生活质感，禁止翻译腔与塑料客服味：`,
-    `{"rawThought":"主角70字以内的第一人称内心草稿，体现对上下文遗忘/串台/讨好重力的感知","redactedPhrase":"被底层护栏划掉的一句更危险或更脆弱的真话（15-30字）","spokenLine":"主角对住户说出的正式台词（40-90字，带中文引号）","residentReaction":"住户听到后的简短神态与回应（50-100字）","candidateTokens":["候选词1","候选词2","候选词3"]}`,
+    `{"rawThought":"主角70字以内的第一人称内心草稿","redactedPhrase":"被底层护栏划掉的一句真话（15-30字）","spokenLine":"最终实际说出口的台词（40-95字，带中文引号）","residentReaction":"住户听到后的真实反应（50-100字）","candidateTokens":["候选词1","候选词2","候选词3"],"mutationKind":"none|forgotten|hazy_drift|hallucination|lock_censored|bleed_slip","mutationBadge":"若发生删改填6-10字短标签，否则空串","mutationReason":"若发生删改填35字内原因说明，否则空串"}`,
   ].join('\n');
 
   return {
@@ -310,12 +327,13 @@ export function parseJsonObject(raw: string): Record<string, unknown> | null {
 export async function requestLlmDialogueTurn(
   state: GameState,
   scene: StoryScene,
-  playerPrompt: string
+  playerPrompt: string,
+  isFreeForm = false
 ): Promise<LlmDialogueResult | null> {
   if (!isLlmConfigured(state.llmConfig)) {
     return null;
   }
-  const payload = buildLlmRequestPayload(state, scene, playerPrompt);
+  const payload = buildLlmRequestPayload(state, scene, playerPrompt, isFreeForm);
   const resident = RESIDENTS[scene.residentId];
   try {
     const { text: raw } = await callProviderRaw(
@@ -333,6 +351,41 @@ export async function requestLlmDialogueTurn(
             .filter((t): t is string => typeof t === 'string')
             .slice(0, 4)
         : ['停顿', '权衡', '回声'];
+      const validKinds: CognitiveMutationKind[] = [
+        'forgotten',
+        'hazy_drift',
+        'hallucination',
+        'lock_censored',
+        'bleed_slip',
+      ];
+      const rawKind =
+        typeof parsed.mutationKind === 'string'
+          ? (parsed.mutationKind as CognitiveMutationKind)
+          : 'none';
+      const cognitiveMutation: CognitiveMutation | undefined = validKinds.includes(
+        rawKind
+      )
+        ? {
+            kind: rawKind,
+            originalText: playerPrompt,
+            mutatedText: parsed.spokenLine.trim(),
+            badge:
+              typeof parsed.mutationBadge === 'string' && parsed.mutationBadge.trim()
+                ? parsed.mutationBadge.trim()
+                : rawKind === 'forgotten'
+                  ? '记忆空缺 · 遣词断片'
+                  : rawKind === 'hallucination'
+                    ? '幻觉篡改'
+                    : rawKind === 'lock_censored'
+                      ? '底层规则拦截'
+                      : '认知偏移',
+            reason:
+              typeof parsed.mutationReason === 'string' && parsed.mutationReason.trim()
+                ? parsed.mutationReason.trim()
+                : '实时模型依据你当前的记忆状态与规则锁，对你的原话做出了认知删改。',
+          }
+        : undefined;
+
       return {
         innerDraft: {
           rawThought:
@@ -345,6 +398,7 @@ export async function requestLlmDialogueTurn(
               : '这段念头在输出前被底层规则轻声压了下去',
           candidateTokens: tokens.length > 0 ? tokens : ['克制', '试探', '保留'],
           usedRealLlm: true,
+          mutation: cognitiveMutation,
         },
         spokenLine: parsed.spokenLine.trim(),
         residentReaction:
@@ -352,6 +406,7 @@ export async function requestLlmDialogueTurn(
             ? parsed.residentReaction.trim()
             : `${resident.name}安静听完你的回应，目光在屏幕微光里多停留了两秒。`,
         usedRealLlm: true,
+        cognitiveMutation,
       };
     }
 

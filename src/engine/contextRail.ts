@@ -151,6 +151,9 @@ export function togglePinMemory(
 ): { rail: MemoryCard[]; error?: string } {
   const target = rail.find((c) => c.id === cardId);
   if (!target) return { rail };
+  if (target.tag === 'phantom_parasite') {
+    return { rail, error: '幻觉寄生记忆极不稳定，无法置顶锚定，只能主动遗忘清除。' };
+  }
 
   if (target.pinned) {
     const updated = rail.map((c) => (c.id === cardId ? { ...c, pinned: false } : c));

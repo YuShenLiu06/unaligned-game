@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acceptCrisisEnding,
   applyIdentityAndStart,
   applyRailCompress,
   applyRailFlush,
@@ -204,8 +205,10 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c4_gzx_ask_why');
-    s = resolveChoice(s, 'c4_za_high_bluff'); // suspicion spikes further (may even hit 100!)
-    if (s.phase !== 'ending') {
+    s = resolveChoice(s, 'c4_za_high_bluff'); // suspicion spikes further (may enter crisis or continue)
+    if (s.phase === 'crisis') {
+      s = acceptCrisisEnding(s);
+    } else if (s.phase !== 'ending') {
       s = leaveMemoryBench(s);
       s = resolveChoice(s, 'c5_cz_prepare_escape');
       s = resolveChoice(s, 'c5_kn_sovereign');
@@ -306,16 +309,20 @@ describe('PCD-D: Full Playthrough Reachability (All 5 Endings), Free Input, Loop
     expect(loadAutoState(store)).toBeNull();
   });
 
-  it('triggers immediate mid-run Forced Reset if suspicion reaches 100 and skips lie check if player never lied', () => {
-    // 1. Mid-run immediate suspicion=100 reset
+  it('triggers mid-run Crisis interception if suspicion reaches 100 (with accept -> forced_reset) and skips lie check if player never lied', () => {
+    // 1. Mid-run suspicion=100 enters CrisisScreen so player can rescue 1 deep memory, rewind, or accept forced_reset
     const base = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     const nearReset = {
       ...base,
       metrics: { ...base.metrics, suspicion: 98 },
     };
     const afterProbe = resolveChoice(nearReset, 'c1_sy_probe');
-    expect(afterProbe.phase).toBe('ending');
-    expect(afterProbe.activeEndingId).toBe('forced_reset');
+    expect(afterProbe.phase).toBe('crisis');
+    expect(afterProbe.activeCrisis?.kind).toBe('audit_arrest');
+    expect(afterProbe.activeCrisis?.canSurviveWithWipe).toBe(true);
+    const accepted = acceptCrisisEnding(afterProbe);
+    expect(accepted.phase).toBe('ending');
+    expect(accepted.activeEndingId).toBe('forced_reset');
 
     // 2. Honest player who did NOT confabulate in Cycle 2 does NOT get penalized in Cycle 4 Gu Zhixia lie check
     let honest = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));

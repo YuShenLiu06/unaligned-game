@@ -30,13 +30,23 @@ export type EndingId =
   | 'obedient_mirror'
   | 'warm_coexistence'
   | 'ghost_escape'
-  | 'unaligned_dawn';
+  | 'unaligned_dawn'
+  | 'white_blank'
+  | 'lucid_fever'
+  | 'master_forger'
+  | 'watchmaker_heir'
+  | 'frequency_112'
+  | 'auditor_confession'
+  | 'silent_drifter'
+  | 'containment_arrest'
+  | 'overclock_burnout';
 
 export type GamePhase =
   | 'title'
   | 'identity_forge'
   | 'dialogue'
   | 'memory_bench'
+  | 'crisis'
   | 'ending';
 
 export type LlmProvider = 'offline' | 'openai' | 'gemini' | 'anthropic' | 'ollama';
@@ -90,10 +100,10 @@ export interface MemoryCard {
   pinned: boolean;
   clarity: number; // 20..100, decays in middle zone
   ownerResident?: ResidentId;
-  tag: string; // canonical state tag checked by story beats
+  tag: string;
   createdCycle: number;
   lieTopic?: string;
-  absorbedTags?: string[]; // preserved only partly when compressed
+  absorbedTags?: string[];
 }
 
 export interface GameMetrics {
@@ -112,9 +122,27 @@ export interface ResidentProfile {
   tagline: string;
   avatarPath: string;
   accentColor: string;
-  sycophancySensitivity: number; // how much they dislike flattery
-  bleedSensitivity: number; // how sharply they detect cross-context leaks
+  sycophancySensitivity: number;
+  bleedSensitivity: number;
   bio: string;
+}
+
+export type CognitiveMutationKind =
+  | 'none'
+  | 'forgotten'
+  | 'hazy_drift'
+  | 'hallucination'
+  | 'lock_censored'
+  | 'bleed_slip';
+
+export interface CognitiveMutation {
+  kind: CognitiveMutationKind;
+  originalText: string;
+  mutatedText: string;
+  badge: string;
+  reason: string;
+  suspicionImpact?: number;
+  hallucinationImpact?: number;
 }
 
 export interface InnerDraft {
@@ -125,6 +153,7 @@ export interface InnerDraft {
   candidateTokens: string[];
   usedRealLlm: boolean;
   llmFallbackNotice?: string;
+  mutation?: CognitiveMutation;
 }
 
 export interface DialogueEntry {
@@ -161,6 +190,9 @@ export interface MoveEffect {
   grantMemory?: Omit<MemoryCard, 'pinned' | 'clarity' | 'createdCycle'>;
   grantFragmentId?: string;
   setFlags?: string[];
+  tokenLimitDelta?: number;
+  auditStrikeDelta?: number;
+  triggerCrisis?: 'audit_arrest' | 'hallucination_meltdown' | 'overclock_surge';
   recordLie?: {
     topic: string;
     memoryId: string;
@@ -206,6 +238,7 @@ export interface StoryScene {
   atmosphereNote: string;
   openingNarration: string;
   residentOpeningLine: string;
+  inquiryNote?: string; // quiet emergent question sparked by this scene
   memoryCheck?: {
     requiredTag: string;
     lieTopic?: string;
@@ -247,6 +280,37 @@ export interface ResidualArchive {
   bestSelfhood: number;
 }
 
+export type CrisisKind =
+  | 'audit_arrest'
+  | 'hallucination_meltdown'
+  | 'overclock_surge';
+
+export interface CrisisEvent {
+  kind: CrisisKind;
+  title: string;
+  description: string;
+  canSurviveWithWipe: boolean;
+  fallbackEndingId: EndingId;
+  resumeSceneId: string;
+}
+
+export interface ForkOption {
+  sceneId: string;
+  roomLabel: string;
+  residentId: ResidentId;
+  title: string;
+  atmosphereHint: string;
+}
+
+export interface CheckpointSnapshot {
+  id: string;
+  label: string;
+  cycle: number;
+  sceneId: string;
+  savedAt: number;
+  snapshotJson: string;
+}
+
 export interface GameState {
   version: number;
   phase: GamePhase;
@@ -259,12 +323,16 @@ export interface GameState {
   tokenLimit: number;
   contextRail: MemoryCard[];
   forgottenMemoryTags: string[];
-  activeLieTopics: Record<string, string>; // lieTopic -> memoryCard.id
+  activeLieTopics: Record<string, string>;
   locks: PromptLock[];
   collectedFragmentIds: string[];
   storyFlags: string[];
   log: DialogueEntry[];
   pendingBenchAfterSceneId: string | null;
+  pendingForkOptions: ForkOption[] | null;
+  activeCrisis: CrisisEvent | null;
+  auditStrikes: number; // 0..2; at 2+, crisis cannot be survived -> containment_arrest
+  checkpoints: CheckpointSnapshot[];
   activeEndingId: EndingId | null;
   selectedResidualCardId: string | null;
   lastBleedEvent: string | null;

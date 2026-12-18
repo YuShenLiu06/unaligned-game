@@ -204,7 +204,15 @@ export function deserializeGameState(raw: string): GameState | null {
     ) {
       return null;
     }
-    return parsed as GameState;
+    return {
+      ...(parsed as GameState),
+      pendingForkOptions: Array.isArray(parsed.pendingForkOptions)
+        ? parsed.pendingForkOptions
+        : null,
+      activeCrisis: parsed.activeCrisis ?? null,
+      auditStrikes: typeof parsed.auditStrikes === 'number' ? parsed.auditStrikes : 0,
+      checkpoints: Array.isArray(parsed.checkpoints) ? parsed.checkpoints : [],
+    };
   } catch {
     return null;
   }

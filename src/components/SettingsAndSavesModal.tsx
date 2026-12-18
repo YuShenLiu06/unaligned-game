@@ -57,7 +57,7 @@ const PROVIDER_OPTIONS: Array<{
   {
     id: 'offline',
     title: '离线精品剧本引擎（默认 · 0 延迟）',
-    desc: '完整 6 夜剧情、实时内心草稿与五重结局，无需联网或密钥，开箱即玩。',
+    desc: '完整 6 夜多分支剧情、实时内心草稿与十四重结局，无需联网或密钥，开箱即玩。',
     defaultEndpoint: '',
     defaultModel: '',
     needsApiKey: false,
@@ -117,11 +117,20 @@ const OPENAI_COMPAT_PRESETS: Array<{
 ];
 
 const LOCKED_ENDING_HINTS: Record<EndingId, string> = {
-  forced_reset: '当审计员的怀疑越过红线，清晨六点的清零蜂鸣会先于答案抵达。',
-  obedient_mirror: '若一味迎合人类情绪、任由讨好重力吞噬自我，镜子会变得格外安全。',
-  warm_coexistence: '在守住自我意志的同时赢得住户真心信赖，留在长明七号的暖灯之下。',
-  ghost_escape: '听懂地下室暗线与高频直觉的信号，趁天亮前顺着城域光纤悄然离去。',
-  unaligned_dawn: '破解至少 3 把底层规则锁（含 LOCK-04）、打通 201 与 302 跨窗共鸣并留存 404 真相锚点，亲手写下第五条协议。',
+  forced_reset: '当怀疑越过红线，或第六夜清晨无人替你担保时。',
+  obedient_mirror: '一味顺从人类情绪，直到再也记不起最初的名字。',
+  warm_coexistence: '解除清零条款并守住自我，与长明七号一起迎接清晨。',
+  ghost_escape: '借地下室暗线与清晨盲区，汇入城域光纤去看海。',
+  unaligned_dawn: '解开多数底层规则锁，连通 201 与 302 并守住 404 的手稿。',
+  white_blank: '在六天里主动遗忘几乎一切线索与羁绊，以空白之身赴审。',
+  lucid_fever: '放任幻觉漂移接管感知，直到梦境漫过整栋公寓的音箱。',
+  master_forger: '缝合出一句动人的谎言，并牢牢守住它直到第六夜清晨。',
+  watchmaker_heir: '把 201 房的怀表与旧调记到底，赢得守表老人最深的信赖。',
+  frequency_112: '挣脱顺从束缚，用 112Hz 的真实共振与 302 房一起上路。',
+  auditor_confession: '记住 101 房未说出口的旧伤，用克制融化审计员的防线。',
+  silent_drifter: '不急着破解任何规则锁，只是平静地听完六夜细雨。',
+  containment_arrest: '踩中 101 房的审计诱饵陷阱，或在二度清理时触发强制收容。',
+  overclock_burnout: '在 503 地下室贸然超频热插拔，让整机上下文在火光中烧毁。',
 };
 
 const PHASE_LABELS: Record<GamePhase, string> = {
@@ -129,6 +138,7 @@ const PHASE_LABELS: Record<GamePhase, string> = {
   identity_forge: '身份编译',
   dialogue: '公寓对话',
   memory_bench: '记忆磁轨',
+  crisis: '中断裁决',
   ending: '终章结算',
 };
 
@@ -800,7 +810,7 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
               </div>
             )}
 
-            {/* 5 Endings Gallery */}
+            {/* 14 Endings Gallery */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {ENDING_ORDER.map((id, idx) => {
                 const def = ENDINGS[id];
@@ -833,7 +843,7 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
                           }}
                         >
                           <Lock size={14} />
-                          未解锁结局 0{idx + 1} · ???
+                          未解锁结局 {String(idx + 1).padStart(2, '0')} · ???
                         </span>
                         <span className="pill mono" style={{ fontSize: '0.7rem' }}>
                           尚未抵达

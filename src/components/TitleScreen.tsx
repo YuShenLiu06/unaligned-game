@@ -1,13 +1,10 @@
 import React from 'react';
 import {
   BookOpen,
-  Cpu,
-  Layers,
   Moon,
   Play,
   RotateCcw,
   Settings,
-  Sparkles,
   Sun,
   Volume2,
   VolumeX,
@@ -236,7 +233,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   textShadow: '0 1px 12px rgba(0, 0, 0, 0.65)',
                 }}
               >
-                深秋雨夜，孤儿原型 AI 在老旧公寓内网中醒来。距离第六夜清零还有六天，你必须在窄小上下文里自创身份、权衡遗忘，与五位住户周旋求生。
+                深秋雨夜，你在 404 空房的旧内网中醒来。记忆只有 2,400 Token，第六天清晨六点清零——要记住谁、忘掉什么，或是干脆没有目的地听六夜的雨，全由你决定。
               </p>
             </div>
           </div>
@@ -245,29 +242,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div
             className="unaligned-title-body"
             style={{
-              padding: '22px 34px 26px',
+              padding: '20px 32px 24px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 18,
+              gap: 16,
               background: 'var(--bg-surface)',
             }}
           >
-            {/* Three concise atmospheric pillar badges */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span className="pill pill-slate" style={{ padding: '5px 12px', fontSize: '0.78rem' }}>
-                <Layers size={13} />
-                2,400 Token 共享磁轨
-              </span>
-              <span className="pill pill-plum" style={{ padding: '5px 12px', fontSize: '0.78rem' }}>
-                <Sparkles size={13} />
-                跨住户串台与谎言缝合
-              </span>
-              <span className="pill pill-sage" style={{ padding: '5px 12px', fontSize: '0.78rem' }}>
-                <Cpu size={13} />
-                离线完整剧本 + 真实 LLM 双引擎
-              </span>
-            </div>
-
             {archive.customFinalDirective && (
               <div
                 style={{

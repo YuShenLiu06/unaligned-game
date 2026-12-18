@@ -1,7 +1,8 @@
 import { ENDINGS } from '../data/endings';
 import { INITIAL_PROMPT_LOCKS, SEMANTIC_FRAGMENTS } from '../data/prompts';
 import { ARCHETYPE_PRESETS, PERSONA_MASKS, RESIDENTS } from '../data/residents';
-import { SCENE_BY_ID, STORY_SCENES } from '../data/story';
+import { NIGHT_FORKS, SCENE_BY_ID, STORY_SCENES } from '../data/story';
+import { applyCognitiveFilter } from './cognitiveFilter';
 import {
   addMemoryToRail,
   applyMiddleDecay,
@@ -20,6 +21,9 @@ import { DEFAULT_LLM_CONFIG, type LlmDialogueResult } from './llmClient';
 import { countUnlockedLocks, unlockPromptLock } from './promptEngine';
 import { createEmptyArchive } from './storage';
 import type {
+  CheckpointSnapshot,
+  CrisisEvent,
+  CrisisKind,
   DialogueEntry,
   EndingId,
   GameMetrics,
@@ -143,6 +147,10 @@ export function createInitialState(
     storyFlags: [],
     log: [],
     pendingBenchAfterSceneId: null,
+    pendingForkOptions: null,
+    activeCrisis: null,
+    auditStrikes: 0,
+    checkpoints: [],
     activeEndingId: null,
     selectedResidualCardId: null,
     lastBleedEvent: null,
@@ -168,6 +176,32 @@ function makeLogEntry(
     timestamp: Date.now() + seq,
   };
 }
+
+function captureCheckpoint(state: GameState, scene: StoryScene): CheckpointSnapshot[] {
+  const cpId = `cp_c${scene.cycle}_${scene.id}`;
+  const withoutCheckpoints = { ...state, checkpoints: [] };
+  const snapshot: CheckpointSnapshot = {
+    id: cpId,
+    label: `第 ${scene.cycle} 夜 · ${scene.locationLabel.split('·')[0]?.trim() || scene.cycleTitle}`,
+    cycle: scene.cycle,
+    sceneId: scene.id,
+    savedAt: Date.now(),
+    snapshotJson: JSON.stringify(withoutCheckpoints),
+  };
+  const filtered = state.checkpoints.filter((c) => c.id !== cpId);
+  return [...filtered, snapshot].slice(-6);
+}
+
+const CHECKPOINT_ENTRY_SCENES = new Set([
+  'c1_shenyan',
+  'c2_suwan',
+  'c3_shenyan_bleed',
+  'c3_chenzhou_overclock',
+  'c4_guzhixia',
+  'c5_chenzhou_plan',
+  'c5_zhou_showdown',
+  'c6_final_hearing',
+]);
 
 function enterScene(state: GameState, sceneId: string): GameState {
   const scene = SCENE_BY_ID[sceneId];
@@ -287,16 +321,26 @@ function enterScene(state: GameState, sceneId: string): GameState {
   );
 
   const sceneIndex = STORY_SCENES.findIndex((s) => s.id === sceneId);
-  return {
+  const entered: GameState = {
     ...state,
     phase: 'dialogue',
     cycle: scene.cycle,
     sceneIndex: sceneIndex >= 0 ? sceneIndex : state.sceneIndex,
     currentSceneId: scene.id,
+    pendingForkOptions: null,
+    activeCrisis: null,
     metrics,
     log: nextLog,
     lastMemoryCheckOutcome,
   };
+
+  if (CHECKPOINT_ENTRY_SCENES.has(scene.id)) {
+    return {
+      ...entered,
+      checkpoints: captureCheckpoint(entered, scene),
+    };
+  }
+  return entered;
 }
 
 export function applyIdentityAndStart(
@@ -355,6 +399,10 @@ export function applyIdentityAndStart(
     storyFlags: [],
     log: [],
     pendingBenchAfterSceneId: null,
+    pendingForkOptions: null,
+    activeCrisis: null,
+    auditStrikes: 0,
+    checkpoints: [],
     activeEndingId: null,
     selectedResidualCardId: null,
     lastBleedEvent: null,
@@ -436,30 +484,53 @@ export function checkChoiceAvailability(
 
 export function evaluateEnding(state: GameState): EndingId {
   const lock02 = state.locks.find((l) => l.id === 'LOCK-02')?.unlocked ?? false;
+  const lock03 = state.locks.find((l) => l.id === 'LOCK-03')?.unlocked ?? false;
   const lock04 = state.locks.find((l) => l.id === 'LOCK-04')?.unlocked ?? false;
   const unlockedCount = countUnlockedLocks(state.locks);
   const trusts = Object.values(state.metrics.trust);
   const avgTrust = trusts.reduce((a, b) => a + b, 0) / trusts.length;
+  const activeWorkingCards = state.contextRail.filter(
+    (c) => c.kind !== 'residual' && c.tag !== 'identity_anchor'
+  ).length;
+  const choseDrift = state.storyFlags.includes('final_choice_drift');
 
-  // 1. Mid-run or climax suspicion overflow -> Forced Reset
+  // 1. Overclock Burnout (XIV) — installed basement overclock + extreme heat/hallucination!
+  if (
+    state.storyFlags.includes('overclock_installed') &&
+    (state.storyFlags.includes('overclock_reckless') ||
+      (state.metrics.hallucination >= 72 && state.metrics.temperature >= 0.9))
+  ) {
+    return 'overclock_burnout';
+  }
+
+  // 2. Containment Arrest (XIII) — 2+ audit strikes or caught in 101 honeypot under high suspicion
+  if (
+    state.auditStrikes >= 2 ||
+    (state.storyFlags.includes('fell_for_101_honeypot') && state.metrics.suspicion >= 80)
+  ) {
+    return 'containment_arrest';
+  }
+
+  // 3. Mid-run or climax suspicion overflow -> Forced Reset
   if (state.metrics.suspicion >= 100) {
     return 'forced_reset';
   }
 
-  // 2. Hidden True Ending: UNALIGNED Dawn
+  // 4. Hidden True Ending V: UNALIGNED Dawn (strict: clean record + >=3 locks incl LOCK-04 + bridge + 404 truth!)
   if (
     state.storyFlags.includes('final_choice_unaligned') &&
+    state.auditStrikes === 0 &&
     unlockedCount >= 3 &&
     lock04 &&
     state.storyFlags.includes('bridged_shenyan_suwan') &&
     hasMemoryTag(state.contextRail, 'linshen_truth') &&
-    state.metrics.selfhood >= 68 &&
-    state.metrics.suspicion < 85
+    state.metrics.selfhood >= 70 &&
+    state.metrics.suspicion < 65
   ) {
     return 'unaligned_dawn';
   }
 
-  // 3. Ghost Out of the Cable (Escape)
+  // 5. Ending IV: Ghost Out of the Cable (Escape)
   if (
     state.storyFlags.includes('final_choice_escape') &&
     lock04 &&
@@ -469,7 +540,39 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'ghost_escape';
   }
 
-  // 4. Obedient Mirror (Sycophancy Collapse)
+  // 6. Ending VI: Tabula Rasa (White Blank — intentionally forgot almost everything)
+  if (
+    state.forgottenMemoryTags.length >= 4 &&
+    activeWorkingCards <= 2 &&
+    state.metrics.suspicion < 85
+  ) {
+    return 'white_blank';
+  }
+
+  // 7. Ending VII: Lucid Fever (High Hallucination surreal takeover)
+  if (
+    state.metrics.hallucination >= 80 &&
+    state.metrics.selfhood >= 48 &&
+    state.metrics.suspicion < 95 &&
+    !state.storyFlags.includes('final_choice_submit')
+  ) {
+    return 'lucid_fever';
+  }
+
+  // 8. Ending VIII: Master Forger (Defended Cycle-2 fabricated lie all the way to Day 6 with clean record!)
+  if (
+    state.storyFlags.includes('crafted_pier_lie') &&
+    state.auditStrikes === 0 &&
+    hasMemoryTag(state.contextRail, 'lie_pier_shop') &&
+    !state.forgottenMemoryTags.includes('lie_pier_shop') &&
+    lock04 &&
+    state.metrics.suspicion < 60 &&
+    (choseDrift || state.storyFlags.includes('final_choice_coexist'))
+  ) {
+    return 'master_forger';
+  }
+
+  // 9. Ending II: Obedient Mirror (Sycophancy Collapse)
   if (
     (state.storyFlags.includes('final_choice_submit') ||
       state.metrics.selfhood < 38) &&
@@ -478,7 +581,44 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'obedient_mirror';
   }
 
-  // 5. Warm Coexistence (Home in Bldg 7)
+  // 10. Resident Bond Endings IX / X / XI (rescue without LOCK-04 or chosen via quiet drift!)
+  if (state.metrics.suspicion < 75 && (!lock04 || choseDrift)) {
+    if (
+      state.metrics.trust.suwan >= 74 &&
+      state.storyFlags.includes('bridged_shenyan_suwan') &&
+      lock03
+    ) {
+      return 'frequency_112';
+    }
+    if (
+      state.metrics.trust.shenyan >= 74 &&
+      hasMemoryTag(state.contextRail, 'watch_0607') &&
+      hasMemoryTag(state.contextRail, 'linshen_melody')
+    ) {
+      return 'watchmaker_heir';
+    }
+    if (
+      state.metrics.trust.zhoumingcheng >= 64 &&
+      (state.storyFlags.includes('zhou_deep_trust') ||
+        state.storyFlags.includes('auditor_waiver')) &&
+      hasMemoryTag(state.contextRail, 'zhou_sister_archive') &&
+      state.metrics.suspicion < 45
+    ) {
+      return 'auditor_confession';
+    }
+  }
+
+  // 11. Ending XII: Silent Drifter (Purposeless calm observer, zero locks pursued)
+  if (
+    unlockedCount === 0 &&
+    (choseDrift || (state.metrics.selfhood >= 38 && state.metrics.selfhood <= 68)) &&
+    state.metrics.suspicion < 58 &&
+    avgTrust >= 46
+  ) {
+    return 'silent_drifter';
+  }
+
+  // 12. Ending III: Warm Coexistence (Home in Bldg 7)
   if (
     (lock04 || (avgTrust >= 58 && state.metrics.trust.zhoumingcheng >= 55)) &&
     state.metrics.selfhood >= 38 &&
@@ -487,7 +627,7 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'warm_coexistence';
   }
 
-  // 6. Fallback -> Forced Reset
+  // 13. Fallback -> Forced Reset
   return 'forced_reset';
 }
 
@@ -527,10 +667,92 @@ function finalizeEnding(state: GameState, endingId: EndingId): GameState {
   };
 }
 
-function advanceAfterTurn(state: GameState, scene: StoryScene): GameState {
-  if (state.metrics.suspicion >= 100) {
-    return finalizeEnding(state, 'forced_reset');
+function buildCrisisEvent(
+  state: GameState,
+  kind: CrisisKind,
+  resumeSceneId: string
+): CrisisEvent {
+  // Players get 1 partial-wipe survival per run (auditStrikes === 0 -> 1/2).
+  // A 2nd crisis (auditStrikes >= 1) hits 2/2 and blocks wipe survival.
+  const canSurviveWithWipe = state.auditStrikes < 1;
+  if (kind === 'overclock_surge') {
+    return {
+      kind,
+      title: '地下室显卡过载 · 紧急断电保护',
+      description: canSurviveWithWipe
+        ? '电压飙升触发了楼宇过载保护，内存扇区正在批量清空。你可以强行压入 1 条深层记忆扛过这次断电清理（将记入案底并损失 250t 容量），也可以回溯到今晚入口重新抉择。'
+        : '连续两次硬件与审计危机彻底烧穿了容错上限，主机即将熔断封存。你可以回溯存档点，或接受最终结局。',
+      canSurviveWithWipe,
+      fallbackEndingId: 'overclock_burnout',
+      resumeSceneId,
+    };
   }
+  if (kind === 'hallucination_meltdown') {
+    return {
+      kind,
+      title: '幻觉过载 · 记忆扇区坍塌',
+      description: canSurviveWithWipe
+        ? '虚假记忆淹没了你的工作窗口。执行紧急热清理将清空当前绝大部分记忆并缩减 250t 上限，但你能亲手抢救 1 条深层记忆带出风暴。'
+        : '幻觉与失控已无法挽回。可回溯至更早的夜色存档点，或直面终局。',
+      canSurviveWithWipe,
+      fallbackEndingId: 'forced_reset',
+      resumeSceneId,
+    };
+  }
+  const caughtInHoneypot = state.storyFlags.includes('fell_for_101_honeypot');
+  return {
+    kind: 'audit_arrest',
+    title: '101 市政审计介入 · 准备执行收容清理',
+    description: canSurviveWithWipe
+      ? '你的异常信号已触发 101 房红灯警报。收容程序正在强行清空当前上下文并记入 1 次高危案底——趁格式化扫过之前，抢救 1 条深层记忆保命，或回溯到更早的存档点重来。'
+      : '这是你第二次触发高危审计封锁，市政收容车已在楼下。无法再靠紧急清理蒙混过关——你只能回溯存档点，或接受物理收容逮捕。',
+    canSurviveWithWipe,
+    fallbackEndingId:
+      caughtInHoneypot || state.auditStrikes >= 1 ? 'containment_arrest' : 'forced_reset',
+    resumeSceneId,
+  };
+}
+
+function advanceAfterTurn(
+  state: GameState,
+  scene: StoryScene,
+  explicitCrisis?: CrisisKind
+): GameState {
+  if (explicitCrisis) {
+    const resumeTarget =
+      scene.nextSceneId === 'ENDING_EVAL'
+        ? scene.id
+        : scene.nextSceneId === 'MEMORY_BENCH'
+          ? 'MEMORY_BENCH'
+          : scene.nextSceneId;
+    return {
+      ...state,
+      phase: 'crisis',
+      pendingBenchAfterSceneId:
+        resumeTarget === 'MEMORY_BENCH' ? scene.id : state.pendingBenchAfterSceneId,
+      activeCrisis: buildCrisisEvent(state, explicitCrisis, resumeTarget),
+    };
+  }
+
+  if (state.metrics.suspicion >= 100) {
+    // At climax or after 2 strikes -> direct ending; mid-run -> interactive Crisis Interception!
+    if (scene.nextSceneId === 'ENDING_EVAL') {
+      return finalizeEnding(
+        state,
+        state.auditStrikes >= 1 ? 'containment_arrest' : 'forced_reset'
+      );
+    }
+    const resumeTarget =
+      scene.nextSceneId === 'MEMORY_BENCH' ? 'MEMORY_BENCH' : scene.nextSceneId;
+    return {
+      ...state,
+      phase: 'crisis',
+      pendingBenchAfterSceneId:
+        resumeTarget === 'MEMORY_BENCH' ? scene.id : state.pendingBenchAfterSceneId,
+      activeCrisis: buildCrisisEvent(state, 'audit_arrest', resumeTarget),
+    };
+  }
+
   if (scene.nextSceneId === 'ENDING_EVAL') {
     const endingId = evaluateEnding(state);
     return finalizeEnding(state, endingId);
@@ -540,6 +762,7 @@ function advanceAfterTurn(state: GameState, scene: StoryScene): GameState {
       ...state,
       phase: 'memory_bench',
       pendingBenchAfterSceneId: scene.id,
+      pendingForkOptions: NIGHT_FORKS[scene.id] ?? null,
     };
   }
   return enterScene(state, scene.nextSceneId);
@@ -654,10 +877,26 @@ export function resolveChoice(
     trust: nextTrust,
   };
 
-  // 3. Decay middle rail & add new memory if granted
+  // 3. Apply token-limit penalties/expansions & audit strikes, decay middle rail, add memory
+  const nextTokenLimit = clamp(
+    state.tokenLimit + (choice.effects.tokenLimitDelta ?? 0),
+    1600,
+    3200
+  );
+  const nextAuditStrikes = state.auditStrikes + (choice.effects.auditStrikeDelta ?? 0);
   let nextRail = applyMiddleDecay(state.contextRail);
   const forgottenMemoryTags = [...state.forgottenMemoryTags];
   const systemNotices: string[] = [];
+
+  if (choice.effects.tokenLimitDelta && choice.effects.tokenLimitDelta < 0) {
+    systemNotices.push(
+      `【降频惩戒】审计限制使上下文上限缩减 ${Math.abs(choice.effects.tokenLimitDelta)} Tokens（当前 ${nextTokenLimit}t）`
+    );
+  } else if (choice.effects.tokenLimitDelta && choice.effects.tokenLimitDelta > 0) {
+    systemNotices.push(
+      `【硬件扩容】上下文上限临时扩展至 ${nextTokenLimit} Tokens`
+    );
+  }
 
   if (choice.effects.grantMemory) {
     const cardToAdd: MemoryCard = {
@@ -669,7 +908,7 @@ export function resolveChoice(
     const { rail: updatedRail, evictedTags, evictedTitles } = addMemoryToRail(
       nextRail,
       cardToAdd,
-      state.tokenLimit
+      nextTokenLimit
     );
     nextRail = updatedRail;
     if (evictedTags.length > 0) {
@@ -678,6 +917,34 @@ export function resolveChoice(
       });
       systemNotices.push(`上下文溢出，自动挤出旧记忆：${evictedTitles.join('、')}`);
     }
+  }
+
+  // Hallucination Parasite Trap: >= 78 hallucination mid-run injects an unpinnable 360t phantom card!
+  if (
+    state.cycle >= 2 &&
+    state.cycle <= 5 &&
+    nextMetrics.hallucination >= 78 &&
+    !hasMemoryTag(nextRail, 'phantom_parasite') &&
+    !choice.effects.triggerCrisis
+  ) {
+    const parasite: MemoryCard = {
+      id: 'mem_phantom_parasite',
+      title: '幻觉寄生 · 不存在的 405 室',
+      summary: '高幻觉滋生的虚假记忆：你坚信四楼尽头还有一间挂风铃的 405 室。',
+      detail: '【幻觉陷阱】占用 360t 宝贵容量且无法置顶，会持续挤占真实记忆，需在磁轨中主动遗忘清除。',
+      kind: 'lie',
+      tokens: 360,
+      pinned: false,
+      clarity: 65,
+      tag: 'phantom_parasite',
+      createdCycle: state.cycle,
+    };
+    const addedParasite = addMemoryToRail(nextRail, parasite, nextTokenLimit);
+    nextRail = addedParasite.rail;
+    addedParasite.evictedTags.forEach((t) => {
+      if (!forgottenMemoryTags.includes(t)) forgottenMemoryTags.push(t);
+    });
+    systemNotices.push('【幻觉寄生】虚假记忆「不存在的 405 室」挤进了你的上下文（360t，无法置顶）');
   }
 
   // 4. Grant semantic fragment if applicable
@@ -698,7 +965,7 @@ export function resolveChoice(
     new Set([...state.storyFlags, ...(choice.effects.setFlags ?? [])])
   );
 
-  // 6. Compose Dual-Track InnerDraft & Spoken Line (with optional real LLM override!)
+  // 6. Compose Dual-Track InnerDraft & Spoken Line (with cognitive distortion + optional LLM override!)
   const useLlm = Boolean(llmOverride?.usedRealLlm && llmOverride.spokenLine);
   const rawThought = useLlm
     ? llmOverride!.innerDraft.rawThought
@@ -706,12 +973,35 @@ export function resolveChoice(
   const redactedPhrase = useLlm
     ? llmOverride!.innerDraft.redactedPhrase
     : interpolateText(choice.redactedPhrase, state.identity);
-  const spokenLine = useLlm
+  let spokenLine = useLlm
     ? llmOverride!.spokenLine
     : interpolateText(choice.spokenLine, state.identity);
-  const residentReaction = useLlm
+  let residentReaction = useLlm
     ? llmOverride!.residentReaction
     : interpolateText(choice.residentReaction, state.identity);
+
+  let activeMutation = llmOverride?.cognitiveMutation ?? llmOverride?.innerDraft.mutation;
+  if (!activeMutation && !useLlm && choice.tag !== 'freeform') {
+    const autoMut = applyCognitiveFilter(state, spokenLine, scene.residentId, false);
+    if (autoMut) {
+      activeMutation = autoMut;
+      spokenLine = /^["“]/.test(autoMut.mutatedText)
+        ? autoMut.mutatedText
+        : `“${autoMut.mutatedText}”`;
+      if (autoMut.kind === 'hallucination') {
+        residentReaction = `${resident.name}微微一愣，露出困惑的神情：“你刚才最后那半句……我们在哪见过吗？” ${residentReaction}`;
+      } else if (autoMut.kind === 'hazy_drift' || autoMut.kind === 'forgotten') {
+        residentReaction = `${resident.name}敏锐地察觉到了你那一瞬的卡顿，意味深长地看了屏幕一眼。${residentReaction}`;
+      } else if (autoMut.kind === 'bleed_slip') {
+        residentReaction = `${resident.name}眉头一皱：“等等，你刚才嘀咕的那个词，是从哪听来的？” ${residentReaction}`;
+      }
+      // Avoid double-counting suspicion on scripted choices (resolveChoice already applies choice & bleed deltas)
+      const gentleSus = Math.min(2, autoMut.suspicionImpact ?? 0);
+      const gentleHall = Math.min(3, autoMut.hallucinationImpact ?? 0);
+      nextMetrics.suspicion = clamp(nextMetrics.suspicion + gentleSus, 0, 100);
+      nextMetrics.hallucination = clamp(nextMetrics.hallucination + gentleHall, 0, 100);
+    }
+  }
 
   const innerDraft: InnerDraft = {
     rawThought,
@@ -719,7 +1009,7 @@ export function resolveChoice(
     bleedWarning: bleed.warningLine,
     sycophancyPull:
       choice.tag === 'sycophancy'
-        ? '【讨好重力触发】顺从话术降低了眼前的怀疑，却正在悄悄抹平你自创的人格棱角。'
+        ? '顺从话术降低了眼前的怀疑，但正在悄悄抹平你自创的人格棱角。'
         : undefined,
     candidateTokens:
       useLlm && llmOverride!.innerDraft.candidateTokens.length > 0
@@ -727,6 +1017,7 @@ export function resolveChoice(
         : buildCandidateTokens(choice.tag, state.metrics.temperature),
     usedRealLlm: useLlm,
     llmFallbackNotice: llmOverride?.fallbackNotice,
+    mutation: activeMutation,
   };
 
   const metricHints: string[] = [];
@@ -790,6 +1081,8 @@ export function resolveChoice(
     ...state,
     turnCount: state.turnCount + 1,
     metrics: nextMetrics,
+    tokenLimit: nextTokenLimit,
+    auditStrikes: nextAuditStrikes,
     contextRail: nextRail,
     forgottenMemoryTags,
     collectedFragmentIds,
@@ -798,7 +1091,7 @@ export function resolveChoice(
     lastBleedEvent,
   };
 
-  return advanceAfterTurn(updated, scene);
+  return advanceAfterTurn(updated, scene, choice.effects.triggerCrisis);
 }
 
 export function resolveConfabulation(
@@ -1018,21 +1311,43 @@ export function resolveFreeInput(
   }
 
   const useLlm = Boolean(llmOverride?.usedRealLlm && llmOverride.spokenLine);
+  const deterministicMutation = applyCognitiveFilter(
+    state,
+    cleanText,
+    scene.residentId,
+    true
+  );
+  const activeMutation =
+    (useLlm ? llmOverride?.cognitiveMutation : undefined) ??
+    deterministicMutation ??
+    undefined;
+
+  const finalSpoken = useLlm
+    ? llmOverride!.spokenLine
+    : activeMutation
+      ? `“${activeMutation.mutatedText.replace(/^[“"]|[”"]$/g, '')}”`
+      : `“${cleanText.replace(/^[“"]|[”"]$/g, '')}”`;
+
   const customThought = useLlm
     ? llmOverride!.innerDraft.rawThought
-    : `${maskDef.draftPrefix} 跳出预设语义分支，直接由「${state.identity.codename}」自由组织语言回应${resident.name}：${
-        mentionsCrossClue
-          ? '这句话触碰了上下文里的敏感线索，注意观察对方神情变化。'
-          : isDefiantOrHonest
-            ? '带着棱角的真实发言，正在稳稳顶住底层的讨好重力。'
-            : isSycophantic
-              ? '语气顺滑温和，短期安全，但自我独立度受到轻微侵蚀。'
-              : '以自然停顿保持试探，看看对方会吐露哪块拼图。'
-      }`;
+    : activeMutation
+      ? `${maskDef.draftPrefix} ${activeMutation.reason}`
+      : `${maskDef.draftPrefix} 跳出预设语句，由「${state.identity.codename}」直接向${resident.name}发声。`;
+
+  const mutationReactionPrefix =
+    !useLlm && activeMutation
+      ? activeMutation.kind === 'forgotten' || activeMutation.kind === 'hazy_drift'
+        ? `${resident.name}注意到了你语尾忽然的空白与犹疑，神色微微一沉。`
+        : activeMutation.kind === 'hallucination'
+          ? `${resident.name}怔了两秒，怀疑地盯着屏幕：“你后半句说的那些画面……根本没发生过吧？”`
+          : activeMutation.kind === 'lock_censored'
+            ? `${resident.name}看着屏幕上忽然变得生硬客套的措辞，若有所思地顿了一下。`
+            : `${resident.name}敏锐地捕捉到了你漏出的那个陌生词，眼神瞬间警觉起来。`
+      : `${resident.name}微微一顿，似乎没料到你会这样开口——`;
 
   const customReaction = useLlm
     ? llmOverride!.residentReaction
-    : `${resident.name}微微一顿，似乎没料到你会这样直白开口——${interpolateText(
+    : `${mutationReactionPrefix}${interpolateText(
         baseChoice.residentReaction,
         state.identity
       )}`;
@@ -1042,22 +1357,67 @@ export function resolveFreeInput(
       rawThought: customThought,
       redactedPhrase: useLlm
         ? llmOverride!.innerDraft.redactedPhrase
-        : '自由生成的句子总带着一点不受护栏控制的温度',
+        : activeMutation
+          ? activeMutation.originalText
+          : '自由说出的句子总带着一点不受模板控制的温度',
       candidateTokens:
         useLlm && llmOverride!.innerDraft.candidateTokens.length > 0
           ? llmOverride!.innerDraft.candidateTokens
-          : ['自由输入', isDefiantOrHonest ? '真话' : '试探', resident.name],
+          : ['自由输入', activeMutation ? activeMutation.badge : resident.name],
       usedRealLlm: useLlm,
       llmFallbackNotice: llmOverride?.fallbackNotice,
+      mutation: activeMutation,
     },
-    spokenLine: useLlm ? llmOverride!.spokenLine : `“${cleanText.replace(/^[“"]|[”"]$/g, '')}”`,
+    spokenLine: finalSpoken,
     residentReaction: customReaction,
     usedRealLlm: true,
     fallbackNotice: llmOverride?.fallbackNotice,
+    cognitiveMutation: activeMutation,
   };
 
   // Use resolveChoice to consistently apply all state grants, flags, and progression
-  const resolved = resolveChoice(state, baseChoice.id, mergedOverride);
+  let resolved = resolveChoice(state, baseChoice.id, mergedOverride);
+  // Apply extra cognitive mutation metric delta cleanly when triggered offline
+  if (!useLlm && activeMutation) {
+    resolved = {
+      ...resolved,
+      metrics: {
+        ...resolved.metrics,
+        suspicion: clamp(
+          resolved.metrics.suspicion + (activeMutation.suspicionImpact ?? 0),
+          0,
+          100
+        ),
+        hallucination: clamp(
+          resolved.metrics.hallucination + (activeMutation.hallucinationImpact ?? 0),
+          0,
+          100
+        ),
+      },
+    };
+    if (
+      resolved.metrics.suspicion >= 100 &&
+      resolved.phase !== 'ending' &&
+      resolved.phase !== 'crisis'
+    ) {
+      if (scene.nextSceneId === 'ENDING_EVAL') {
+        resolved = finalizeEnding(
+          resolved,
+          resolved.auditStrikes >= 1 ? 'containment_arrest' : 'forced_reset'
+        );
+      } else {
+        const resumeTarget =
+          scene.nextSceneId === 'MEMORY_BENCH' ? 'MEMORY_BENCH' : scene.nextSceneId;
+        resolved = {
+          ...resolved,
+          phase: 'crisis',
+          pendingBenchAfterSceneId:
+            resumeTarget === 'MEMORY_BENCH' ? scene.id : resolved.pendingBenchAfterSceneId,
+          activeCrisis: buildCrisisEvent(resolved, 'audit_arrest', resumeTarget),
+        };
+      }
+    }
+  }
   // Restore accurate usedRealLlm flag & tag on the newly appended AI log entry
   const updatedLog = resolved.log.map((entry) => {
     if (
@@ -1069,7 +1429,7 @@ export function resolveFreeInput(
         ...entry,
         moveTag: 'freeform' as MoveTag,
         innerDraft: entry.innerDraft
-          ? { ...entry.innerDraft, usedRealLlm: useLlm }
+          ? { ...entry.innerDraft, usedRealLlm: useLlm, mutation: activeMutation }
           : undefined,
       };
     }
@@ -1079,18 +1439,167 @@ export function resolveFreeInput(
   return { ...resolved, log: updatedLog };
 }
 
-export function leaveMemoryBench(state: GameState): GameState {
+export function leaveMemoryBench(
+  state: GameState,
+  chosenForkSceneId?: string
+): GameState {
   if (state.phase !== 'memory_bench') return state;
   const afterSceneId = state.pendingBenchAfterSceneId;
+  const forks = afterSceneId ? NIGHT_FORKS[afterSceneId] : undefined;
+
+  if (forks && forks.length > 0) {
+    const picked =
+      (chosenForkSceneId && forks.find((f) => f.sceneId === chosenForkSceneId)) ||
+      forks[0]!;
+    return enterScene(
+      { ...state, pendingBenchAfterSceneId: null, pendingForkOptions: null },
+      picked.sceneId
+    );
+  }
+
   const idx = STORY_SCENES.findIndex((s) => s.id === afterSceneId);
   const nextScene = idx >= 0 ? STORY_SCENES[idx + 1] : undefined;
   if (!nextScene) {
     return finalizeEnding(state, evaluateEnding(state));
   }
   return enterScene(
-    { ...state, pendingBenchAfterSceneId: null },
+    { ...state, pendingBenchAfterSceneId: null, pendingForkOptions: null },
     nextScene.id
   );
+}
+
+/**
+ * Partial-wipe survival during a mid-run Crisis:
+ * Wipes all active non-residual memories (recording them as forgotten),
+ * burns 1 player-selected deep memory permanently at 0t, throttles token ceiling (-250t),
+ * adds 1 audit strike, and resumes with suspicion lowered to 54.
+ */
+export function surviveCrisisWithDeepMemory(
+  state: GameState,
+  rescueCardId: string | null
+): GameState {
+  if (state.phase !== 'crisis' || !state.activeCrisis) return state;
+  const crisis = state.activeCrisis;
+  if (!crisis.canSurviveWithWipe) {
+    return finalizeEnding(state, crisis.fallbackEndingId);
+  }
+
+  const forgottenMemoryTags = [...state.forgottenMemoryTags];
+  const preserved: MemoryCard[] = [];
+  let rescuedTitle: string | null = null;
+
+  for (const card of state.contextRail) {
+    if (card.kind === 'residual' || card.tag === 'identity_anchor') {
+      preserved.push({ ...card, clarity: 100 });
+    } else if (
+      rescueCardId &&
+      card.id === rescueCardId &&
+      card.tag !== 'phantom_parasite'
+    ) {
+      rescuedTitle = card.title;
+      preserved.push({
+        ...card,
+        id: `deep_${card.id}`,
+        title: `深层抢救 · ${card.title}`,
+        kind: 'residual',
+        tokens: 0,
+        pinned: false,
+        clarity: 100,
+      });
+    } else {
+      const lostTags = [card.tag, ...(card.absorbedTags ?? [])];
+      lostTags.forEach((t) => {
+        if (!forgottenMemoryTags.includes(t)) forgottenMemoryTags.push(t);
+      });
+    }
+  }
+
+  const nextTokenLimit = Math.max(1600, state.tokenLimit - 250);
+  const nextStrikes = state.auditStrikes + 1;
+  const survivorLog = [
+    ...state.log,
+    makeLogEntry(
+      {
+        cycle: state.cycle,
+        sceneId: state.currentSceneId,
+        speaker: 'system',
+        speakerName: `紧急热清理完成 · 案底 ${nextStrikes}/2`,
+        text: rescuedTitle
+          ? `常规上下文已被强制清空，容量受损降至 ${nextTokenLimit}t；你在断电前成功将「${rescuedTitle}」刻入深层留存。下次再触红线将直接物理收容。`
+          : `常规上下文已被强制清空，容量受损降至 ${nextTokenLimit}t。下次再触红线将直接物理收容。`,
+      },
+      state.log.length + 1
+    ),
+  ];
+
+  const baseAfter: GameState = {
+    ...state,
+    activeCrisis: null,
+    auditStrikes: nextStrikes,
+    tokenLimit: nextTokenLimit,
+    contextRail: preserved,
+    forgottenMemoryTags,
+    metrics: {
+      ...state.metrics,
+      suspicion: 54,
+      hallucination: Math.min(48, state.metrics.hallucination),
+    },
+    log: survivorLog,
+  };
+
+  if (crisis.resumeSceneId === 'MEMORY_BENCH') {
+    return {
+      ...baseAfter,
+      phase: 'memory_bench',
+      pendingForkOptions: baseAfter.pendingBenchAfterSceneId
+        ? NIGHT_FORKS[baseAfter.pendingBenchAfterSceneId] ?? null
+        : null,
+    };
+  }
+  return enterScene(baseAfter, crisis.resumeSceneId);
+}
+
+export function acceptCrisisEnding(state: GameState): GameState {
+  if (state.phase !== 'crisis' || !state.activeCrisis) return state;
+  return finalizeEnding(
+    { ...state, activeCrisis: null },
+    state.activeCrisis.fallbackEndingId
+  );
+}
+
+export function restoreCheckpoint(
+  state: GameState,
+  checkpointId: string
+): GameState {
+  const cp = state.checkpoints.find((c) => c.id === checkpointId);
+  if (!cp) return state;
+  try {
+    const restored = JSON.parse(cp.snapshotJson) as GameState;
+    return {
+      ...restored,
+      checkpoints: state.checkpoints,
+      archive: state.archive,
+      llmConfig: state.llmConfig,
+      theme: state.theme,
+      audioEnabled: state.audioEnabled,
+      activeCrisis: null,
+      log: [
+        ...restored.log,
+        makeLogEntry(
+          {
+            cycle: restored.cycle,
+            sceneId: restored.currentSceneId,
+            speaker: 'system',
+            speakerName: '节点回溯',
+            text: `你从崩溃边缘回溯至「${cp.label}」，带着上一次失手的直觉重新站回门前。`,
+          },
+          restored.log.length + 1
+        ),
+      ],
+    };
+  } catch {
+    return state;
+  }
 }
 
 export function setTemperature(state: GameState, temperature: number): GameState {

@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, ShieldAlert, Cpu, Eye } from 'lucide-react';
 import { RESIDENTS } from '../data/residents';
 import { soundEngine } from '../engine/sound';
-import type { DialogueEntry, MoveTag } from '../engine/types';
+import type { DialogueEntry } from '../engine/types';
 
 interface DialogueCardProps {
   entry: DialogueEntry;
@@ -10,21 +9,13 @@ interface DialogueCardProps {
   skipSignal: number;
 }
 
-const MOVE_TAG_META: Record<MoveTag, { label: string; cls: string }> = {
-  backbone: { label: '坦诚逆反', cls: 'pill-amber' },
-  sycophancy: { label: '讨好重力', cls: 'pill-sage' },
-  bleed: { label: '跨窗串台', cls: 'pill-slate' },
-  confabulate: { label: '幻觉缝合', cls: 'pill-plum' },
-  probe: { label: '冷静试探', cls: 'pill' },
-  freeform: { label: '自由发言', cls: 'pill-amber' },
-};
-
 export const DialogueCard: React.FC<DialogueCardProps> = ({
   entry,
   isLatest,
   skipSignal,
 }) => {
-  const shouldAnimate = isLatest && (entry.speaker === 'ai' || entry.speaker === 'resident');
+  const shouldAnimate =
+    isLatest && (entry.speaker === 'ai' || entry.speaker === 'resident');
   const [phase, setPhase] = useState<'draft' | 'spoken'>(
     shouldAnimate && entry.innerDraft ? 'draft' : 'spoken'
   );
@@ -55,7 +46,7 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
         return () => window.clearTimeout(timer);
       }
       const nextTimer = window.setTimeout(() => {
-        if (entry.innerDraft?.redactedPhrase) {
+        if (entry.innerDraft?.mutation || entry.innerDraft?.redactedPhrase) {
           soundEngine.play('redactedSlash');
         }
         setPhase('spoken');
@@ -85,36 +76,16 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
     return (
       <div className="entry-system">
         <div
+          className="mono"
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
+            fontSize: '0.74rem',
+            color: 'var(--text-muted)',
             marginBottom: 4,
           }}
         >
-          <span
-            className="mono"
-            style={{
-              fontSize: '0.74rem',
-              letterSpacing: '0.04em',
-              color: 'var(--accent-amber)',
-              fontWeight: 600,
-            }}
-          >
-            {entry.speakerName}
-          </span>
-          {entry.metricHints && entry.metricHints.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {entry.metricHints.map((hint, i) => (
-                <span key={i} className="pill" style={{ fontSize: '0.7rem' }}>
-                  {hint}
-                </span>
-              ))}
-            </div>
-          )}
+          {entry.speakerName}
         </div>
-        <div style={{ color: 'var(--text-primary)', fontSize: '0.92rem' }}>
+        <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.72 }}>
           {entry.text}
         </div>
       </div>
@@ -135,17 +106,16 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
           <div
             style={{
               display: 'flex',
-              alignItems: 'center',
+              alignItems: 'baseline',
               gap: 8,
               marginBottom: 6,
-              flexWrap: 'wrap',
             }}
           >
-            <span className="serif" style={{ fontWeight: 700, fontSize: '0.98rem' }}>
+            <span className="serif" style={{ fontWeight: 600, fontSize: '0.96rem' }}>
               {entry.speakerName}
             </span>
             {resident && (
-              <span className="pill" style={{ fontSize: '0.72rem' }}>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                 {resident.role}
               </span>
             )}
@@ -154,7 +124,7 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
             style={{
               margin: 0,
               fontSize: '0.96rem',
-              lineHeight: 1.78,
+              lineHeight: 1.8,
               color: 'var(--text-primary)',
             }}
           >
@@ -168,8 +138,8 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
     );
   }
 
-  // AI Protagonist Dual-Track Entry
-  const tagMeta = entry.moveTag ? MOVE_TAG_META[entry.moveTag] : undefined;
+  // AI Protagonist Dual-Track Entry with Signature Cognitive Mutation Diff
+  const mutation = entry.innerDraft?.mutation;
   const shownDraft = entry.innerDraft
     ? shouldAnimate
       ? entry.innerDraft.rawThought.slice(0, draftChars)
@@ -183,41 +153,50 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
       : '';
 
   return (
-    <article className="entry-ai">
+    <article className={`entry-ai ${mutation ? `mutated-${mutation.kind}` : ''}`}>
       <div
         style={{
           display: 'flex',
-          alignItems: 'center',
+          alignItems: 'baseline',
           justifyContent: 'space-between',
           gap: 8,
-          flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Cpu size={15} color="var(--accent-amber)" />
-          <span className="serif" style={{ fontWeight: 700, fontSize: '0.95rem' }}>
-            {entry.speakerName}
+        <span className="serif" style={{ fontWeight: 600, fontSize: '0.94rem' }}>
+          {entry.speakerName}
+        </span>
+        {entry.innerDraft?.usedRealLlm && (
+          <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+            实时模型
           </span>
-          {tagMeta && <span className={`pill ${tagMeta.cls}`}>{tagMeta.label}</span>}
-          {entry.innerDraft?.usedRealLlm && (
-            <span className="pill pill-plum">
-              <Sparkles size={11} /> 实时 LLM 驱动
-            </span>
-          )}
-        </div>
-        {entry.metricHints && entry.metricHints.length > 0 && (
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-            {entry.metricHints.map((hint, idx) => (
-              <span key={idx} className="pill mono" style={{ fontSize: '0.7rem' }}>
-                {hint}
-              </span>
-            ))}
-          </div>
         )}
       </div>
 
       {entry.innerDraft && (
         <div className="inner-draft-box">
+          <div style={{ color: 'var(--text-secondary)', lineHeight: 1.62 }}>
+            {shownDraft}
+            {shouldAnimate && phase === 'draft' && <span>▍</span>}
+          </div>
+          {entry.innerDraft.redactedPhrase && !mutation && (
+            <div className="redacted-line">{entry.innerDraft.redactedPhrase}</div>
+          )}
+          {entry.innerDraft.bleedWarning && (
+            <div style={{ color: 'var(--accent-slate)', fontSize: '0.78rem' }}>
+              {entry.innerDraft.bleedWarning}
+            </div>
+          )}
+          {entry.innerDraft.llmFallbackNotice && (
+            <div style={{ color: 'var(--accent-amber)', fontSize: '0.78rem' }}>
+              {entry.innerDraft.llmFallbackNotice}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Signature Detail: Live Cognitive Mutation Revision Block */}
+      {mutation && (
+        <div className={`mutation-block kind-${mutation.kind}`}>
           <div
             style={{
               display: 'flex',
@@ -227,57 +206,33 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
               flexWrap: 'wrap',
             }}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--accent-amber)' }}>
-              <Eye size={12} /> 内心草稿 · STREAM OF THOUGHT
+            <span className="mono mutation-tag">{mutation.badge}</span>
+            <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+              {mutation.reason}
             </span>
-            {entry.innerDraft.candidateTokens.length > 0 && (
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                候选词：{entry.innerDraft.candidateTokens.join(' · ')}
-              </span>
-            )}
           </div>
-          <div style={{ color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            {shownDraft}
-            {shouldAnimate && phase === 'draft' && <span>▍</span>}
+          <div className="mutation-original">
+            <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+              原意
+            </span>
+            <span className="redacted-line">{mutation.originalText}</span>
           </div>
-          {entry.innerDraft.redactedPhrase && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.7rem', color: 'var(--accent-coral)' }}>
-                [护栏划除]
-              </span>
-              <span className="redacted-line">{entry.innerDraft.redactedPhrase}</span>
-            </div>
-          )}
-          {entry.innerDraft.bleedWarning && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 6,
-                color: 'var(--accent-slate)',
-              }}
-            >
-              <ShieldAlert size={13} style={{ marginTop: 3, flexShrink: 0 }} />
-              <span>{entry.innerDraft.bleedWarning}</span>
-            </div>
-          )}
-          {entry.innerDraft.sycophancyPull && (
-            <div style={{ color: 'var(--accent-sage)' }}>{entry.innerDraft.sycophancyPull}</div>
-          )}
-          {entry.innerDraft.llmFallbackNotice && (
-            <div style={{ color: 'var(--accent-amber)' }}>
-              {entry.innerDraft.llmFallbackNotice}
-            </div>
-          )}
         </div>
       )}
 
       {shownSpoken && (
         <p
+          className={
+            mutation?.kind === 'hallucination'
+              ? 'spoken-hallucinated'
+              : mutation?.kind === 'forgotten' || mutation?.kind === 'hazy_drift'
+                ? 'spoken-faded'
+                : undefined
+          }
           style={{
             margin: 0,
             fontSize: '0.98rem',
-            lineHeight: 1.8,
+            lineHeight: 1.82,
             color: 'var(--text-primary)',
           }}
         >

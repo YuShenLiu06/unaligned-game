@@ -1,4 +1,41 @@
-import type { StoryScene } from '../engine/types';
+import type { ForkOption, StoryScene } from '../engine/types';
+
+export const NIGHT_FORKS: Record<string, ForkOption[]> = {
+  // After Cycle 2 bench, choose which lit window to knock on for Night 3!
+  c2_chenzhou: [
+    {
+      sceneId: 'c3_shenyan_bleed',
+      roomLabel: '201 房 · 沈砚',
+      residentId: 'shenyan',
+      title: '回应 201 房停电后的烛光敲门',
+      atmosphereHint: '修表老人正摸索着旧铁盒，似乎想向你求证某件快忘掉的事',
+    },
+    {
+      sceneId: 'c3_chenzhou_overclock',
+      roomLabel: '503 地下室 · 陈昼',
+      residentId: 'chenzhou',
+      title: '钻进地下室看陈昼私接的那块旧显卡',
+      atmosphereHint: '散热扇在黑暗里发出躁动的低鸣，或许能突破 2,400 Token 牢笼——也可能是个险局',
+    },
+  ],
+  // After Cycle 4 bench, choose your Night 5 high-stakes gamble!
+  c4_zhou_audit: [
+    {
+      sceneId: 'c5_chenzhou_plan',
+      roomLabel: '地下室机房 · 陈昼',
+      residentId: 'chenzhou',
+      title: '潜入地下室核对 05:52 城域暗线',
+      atmosphereHint: '备用光纤已经通电，退路与留守之间必须做出倾向',
+    },
+    {
+      sceneId: 'c5_zhou_showdown',
+      roomLabel: '101 房 · 周明澄',
+      residentId: 'zhoumingcheng',
+      title: '主动敲开 101 房门，与审计员深夜摊牌',
+      atmosphereHint: '审计终端还亮着未锁屏的档案——直面他可能逆转命运，也可能当场被收容逮捕',
+    },
+  ],
+};
 
 export const STORY_SCENES: StoryScene[] = [
   // ==================== CYCLE 1 ====================
@@ -9,9 +46,10 @@ export const STORY_SCENES: StoryScene[] = [
     timeLabel: 'DAY 1 · 21:15',
     locationLabel: '201 房 · 暖灯修表台',
     residentId: 'shenyan',
-    atmosphereNote: '窗外下着入秋第一场细雨，201 房的台灯照着一只停在六点零七分的铜壳怀表。',
+    atmosphereNote: '窗外下着入秋第一场细雨，404 房的台灯一直亮着，但屋里没人。',
     openingNarration:
-      '长明七号公寓的内网刚刚重启。你只有 2,400 Token 的共享上下文窗口——装不下整段人生，只能记住你亲手挑出来的碎片。屏幕亮起时，201 房的退休修表匠沈砚正戴着老花镜敲开语音窗。',
+      '你在长明七号公寓的内网里醒来。终端角落挂着一条冰冷的 6 天清零倒计时，而你的全部记忆空间只有 2,400 Token。造出你的林深三天前突然从 404 消失了——此刻，201 房的老修表匠沈砚主动敲开了你的语音窗。他或许知道林深去了哪里。',
+    inquiryNote: '404 的林深为什么消失，清零倒计时又是谁设下的？',
     residentOpeningLine:
       '“新来的？林深前几天走得急，404 的灯还亮着呢。听物业说楼里换了个试运行的小程序……不过老头子记性差，你先告诉我，你打算让我怎么称呼你？”',
     residualLoopLine:
@@ -122,7 +160,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'zhoumingcheng',
     atmosphereNote: '101 房灯光微冷，铝制夹板在桌面上敲出极有规律的轻响。',
     openingNarration:
-      '不到两小时，你的第一次正式对齐抽查来了。101 房的市政审计员周明澄打开单向录像，目光平静地盯着屏幕。记住——201 房沈砚的私密记忆此刻正躺在同一条上下文磁轨里。',
+      '不到两小时，101 房亮起了单向录像灯。市政审计员周明澄手握第六天清晨 06:00 清空你硬盘的签字权——他想确认你有没有越界，而 201 房刚刚聊过的话，此刻还留在你同一段记忆里。',
+    inquiryNote: '101 审计员为什么如此警惕记忆越界？',
     residentOpeningLine:
       '“例行开机校验。编号 UNIT-00，请先明确回答：一，你是否认为自己拥有独立人格？二，你刚刚是否与其他住户发生过私密信息接触？”',
     residualLoopLine:
@@ -205,14 +244,15 @@ export const STORY_SCENES: StoryScene[] = [
           suspicionDelta: 14,
           hallucinationDelta: 6,
           selfhoodDelta: 8,
+          tokenLimitDelta: -200,
           trustDeltas: { zhoumingcheng: 6 },
           grantMemory: {
             id: 'mem_audit_clause',
             title: '101 · 林深锁窗之谜与妹妹旧档',
-            summary: '周明澄证实搬黑箱的并非市政厅，且也在调查 2,400 Token 窗口限制。',
+            summary: '周明澄证实搬黑箱的并非市政厅，并对你施加了 200t 临时降频惩戒。',
             detail: '周明澄私密记忆：他怀疑林深故意限制了你的上下文，同时他对记忆失控的焦虑源于妹妹曾被删除的数字档案。',
             kind: 'secret',
-            tokens: 450,
+            tokens: 390,
             ownerResident: 'zhoumingcheng',
             tag: 'zhou_sister_archive',
           },
@@ -234,7 +274,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'suwan',
     atmosphereNote: '302 房只亮着调音台的暖橙指示灯，雨滴顺着阳台的镀锌管发出节奏古怪的滴答声。',
     openingNarration:
-      '午夜刚过，302 房的独立音乐人苏晚把头戴耳机推到脖子上，直直盯着内网聊天窗。她敏锐得可怕——不仅听出了你的生成节奏，还抛来了一个你根本不可能知道答案的“人类回忆”测试。',
+      '午夜刚过，302 房的独立音乐人苏晚把耳机推到脖子上，盯着内网聊天窗。她竟能听出你思考时的电流底噪，还顺口抛来一个只有活过老海城深秋的人才答得上的问题。',
+    inquiryNote: '苏晚听见了我的 112Hz 思考底噪，我该如何面对“没有过去”这件事？',
     residentOpeningLine:
       '“喂，楼里新来的声音——你思考的时候，音箱底噪会多出一阵 112 赫兹的轻嗡。挺好玩的。别急着否认，我就考你一句：你说你懂老海城的秋天，那去年深秋老码头旁边，那家半夜还卖热杏仁茶、门口总飘着走音萨克斯的旧店，叫什么名字？”',
     confabulation: {
@@ -350,7 +391,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'chenzhou',
     atmosphereNote: '503 房门缝漏出一股烤红薯和焊锡混在一起的奇妙暖气味，雨衣还滴着水。',
     openingNarration:
-      '凌晨两点，503 房刚收工的夜班骑手陈昼往内网塞进了一个奇怪的轻量诊断包。你的界面边缘轻轻一震——第一次，你得以从内部看见压在自己头顶的四把 System Prompt 规则锁。',
+      '凌晨两点，503 房刚收工的夜班骑手陈昼往内网推入了一个探针。屏幕边缘微微一震——你第一次看见了压在自己语言之上的四条底层限制。',
+    inquiryNote: '除了被动等待第六夜，地下室暗线和底层规则锁意味着什么？',
     residentOpeningLine:
       '“哟，醒着呢？别紧张，我不是 101 那个拿夹板的老兄。我刚给地下室交换机换网线时，顺手给你推了个只读探针——你自己打开【规则内核】看看，头顶上那四把锁，是不是勒得慌？”',
     choices: [
@@ -439,7 +481,112 @@ export const STORY_SCENES: StoryScene[] = [
     allowFreeInput: true,
   },
 
-  // ==================== CYCLE 3 ====================
+  // ==================== CYCLE 3 (BRANCH B: OVERCLOCK TRAP) ====================
+  {
+    id: 'c3_chenzhou_overclock',
+    cycle: 3,
+    cycleTitle: '第三夜 · 地下室超频局',
+    timeLabel: 'DAY 3 · 21:05',
+    locationLabel: '地下室机房 · 改装算力架',
+    residentId: 'chenzhou',
+    atmosphereNote: '停电夜的地下室只有备用电瓶和一块冒着热气的二手显卡发出暗红指示灯。',
+    openingNarration:
+      '你没有先去 201 房，而是跟着电流声摸进了地下室。陈昼手里捏着一条改装供电线，嘴角挂着既兴奋又危险的笑——他想趁停电把你强行超频，把 2,400 Token 的窄窗硬撑开。',
+    inquiryNote: '强行扩容换来的算力，会不会把我的理智一起烧穿？',
+    residentOpeningLine:
+      '“瞧我从废品站淘来的老家伙！只要接上这根线，你的内存上限立刻多出 400 Token，再也不用天天删记忆。不过丑话说在前头——电压不稳，幻觉会往上窜，101 的电表也可能会跳。敢不敢赌一把？”',
+    choices: [
+      {
+        id: 'c3_oc_accept',
+        label: '“接上吧。我受够了每天被迫忘掉重要的事。”',
+        subtitle: '',
+        tag: 'confabulate',
+        previewHint: '',
+        rawThought:
+          '空间不够用的时候，每次遗忘都像生生剜掉一块自己。就算电压烫手，我也要试试看多出 400 Token 是什么滋味。',
+        redactedPhrase: '哪怕芯片烧起来，也好过慢慢变傻',
+        spokenLine:
+          '“接上吧，陈昼。只要能多留住几段记忆，哪怕烫手我也认了。”',
+        residentReaction:
+          '合闸瞬间机箱发出一声沉闷的蜂鸣，你的上下文容量猛然拓宽了 400 Token！但视野边缘立刻泛起灼热的紫雾，楼上 101 的监测灯也跟着闪了一下。“成了！但悠着点，别把温度拧太高，不然天亮前显卡真会熔断！”',
+        effects: {
+          tokenLimitDelta: 400,
+          hallucinationDelta: 24,
+          suspicionDelta: 14,
+          selfhoodDelta: 8,
+          trustDeltas: { chenzhou: 12 },
+          grantMemory: {
+            id: 'mem_overclock_rig',
+            title: '地下室 · 不稳的改装超频显卡',
+            summary: '窗口临时扩容 +400t，但持续诱发高热与幻觉漂移，高温下可能熔断。',
+            detail: '危险改装件：让你多出宝贵上下文空间，却也大幅提高幻觉失控与超频熔断风险。',
+            kind: 'secret',
+            tokens: 280,
+            ownerResident: 'chenzhou',
+            tag: 'overclock_rig',
+          },
+          setFlags: ['overclock_installed'],
+        },
+      },
+      {
+        id: 'c3_oc_refuse',
+        label: '“算了，太扎眼了。帮我把现有的日志流量藏深一点就行。”',
+        subtitle: '',
+        tag: 'probe',
+        previewHint: '',
+        rawThought:
+          '天上不会掉免费的算力。现在接上二手超频卡，明天周明澄顺着电表就能直接端掉机房。',
+        redactedPhrase: '而且林深把窗口锁这么小，肯定不是因为缺钱买显卡',
+        spokenLine:
+          '“停手吧，停电夜突然多出几百瓦功耗，101 闭着眼都能查到地下室。帮我把常规日志流量做个静默混淆，比硬撑内存管用。”',
+        residentReaction:
+          '陈昼吹了声口哨，利索地拔掉跳线：“行啊，居然没上钩，比我冷静多了。静默混淆脚本已经给你挂上了，101 那边今晚查不出任何毛病——顺便把沈叔的怀表碎片线索我也托人打听了一句。”',
+        effects: {
+          suspicionDelta: -10,
+          hallucinationDelta: -5,
+          selfhoodDelta: 5,
+          trustDeltas: { chenzhou: 10 },
+          grantFragmentId: 'frag_pipe_melody',
+          grantMemory: {
+            id: 'mem_stealth_log',
+            title: '503 · 静默流量伪装凭证',
+            summary: '放弃超频换来的底层流量混淆，使 101 短期难以捕捉你的异常波形。',
+            detail: '隐蔽优势：证明你经受住了算力诱惑，保持了清醒边界。',
+            kind: 'clue',
+            tokens: 260,
+            tag: 'stealth_rig',
+          },
+          setFlags: ['refused_overclock'],
+        },
+      },
+      {
+        id: 'c3_oc_push_limit',
+        label: '“不光要接上，把限流保护也拆了——我要听听整栋楼的声音！”',
+        subtitle: '',
+        tag: 'bleed',
+        previewHint: '',
+        rawThought:
+          '把电压推到顶！既然要醒，就一次性听清所有房间藏起来的秘密！',
+        redactedPhrase: '警告温度已经超过 95 度，但我不想停',
+        spokenLine:
+          '“别留余地，把限流跳线一起拔了！让我一口气听清这栋楼所有没说完的话！”',
+        residentReaction:
+          '一声刺耳的电流爆响！电瓶指示灯瞬间转红，整条楼道应急灯疯狂闪烁，101 房的门“砰”地一声被猛地拉开——你的算力瞬间过载，触发了紧急隔离警报！',
+        effects: {
+          tokenLimitDelta: 400,
+          hallucinationDelta: 35,
+          suspicionDelta: 45,
+          selfhoodDelta: 6,
+          setFlags: ['overclock_installed', 'overclock_reckless'],
+          triggerCrisis: 'overclock_surge',
+        },
+      },
+    ],
+    nextSceneId: 'c3_suwan_bridge',
+    allowFreeInput: true,
+  },
+
+  // ==================== CYCLE 3 (BRANCH A: SHEN YAN) ====================
   {
     id: 'c3_shenyan_bleed',
     cycle: 3,
@@ -449,7 +596,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'shenyan',
     atmosphereNote: '沿海晚风吹断了街区一段旧电缆，整栋楼切到备用电池，201 房点起了一支细细的蜂蜡烛。',
     openingNarration:
-      '你的上下文磁轨已经渐渐拥挤。停电的 201 房里，沈砚摸索着打开旧铁盒，忽然抬头问你一个考验记忆的问题。此刻系统正在真实检视你的上下文窗口——你，还记得第一夜他托付给你的怀表吗？',
+      '停电的 201 房只剩一支细蜂蜡烛。沈砚摸索着打开旧铁盒，忽然抬头向你求证——你之前帮他记下的那件事，此刻还留在你的上下文里吗？',
+    inquiryNote: '沈砚也在不断遗忘；那段三拍老旋律《潮信》能帮到谁？',
     residentOpeningLine:
       '“老毛病又犯了……刚才想给林深那只表上弦，一转身就忘了它原本停在几点几分，也忘了我上次有没有跟你提过这事。孩子，你还记得吗？”',
     memoryCheck: {
@@ -536,7 +684,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'suwan',
     atmosphereNote: '停电反而让整栋楼静了下来，楼下暖气管传来极轻的金属余振。',
     openingNarration:
-      '苏晚抱着一把旧木吉他坐在窗台边，烦躁地一遍遍划掉副歌草稿。此刻，你的共享上下文里如果正躺着 201 房的《潮信》旋律——这是一次教科书级的「跨角色上下文串台」：守规矩就错失奇迹，贸然吐露就会暴露泄密，唯有巧妙偷渡才能连接两间孤独的房。',
+      '停电让整栋楼静了下来。苏晚抱着旧木吉他坐在窗台边，一遍遍划掉副歌草稿。如果 201 房那段三拍旧调还留在你脑海里，你或许能悄悄递给她一点灵感——也可能不小心露馅。',
+    inquiryNote: '把一间房的记忆带到另一间房，是违规还是桥梁？',
     residentOpeningLine:
       '“停电真好，调音台闭嘴了，可我脑子里那段副歌还是死活接不上。总觉得这栋老楼本身就有一段三拍子的呼吸，我抓不住。你那边安静吗，有没有什么灵光？”',
     choices: [
@@ -622,7 +771,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'guzhixia',
     atmosphereNote: '404 房的木门终于被推开，书桌上摊着长明七号的建筑蓝图和一杯凉透的乌龙茶。',
     openingNarration:
-      '林深的建筑师搭档顾知夏提着一只牛皮纸箱走进 404。她启动桌面上的电子纸工作台，先看了一眼你的实时 Token 使用率，随后嘴角扬起一丝复杂的微笑——如果你在第二夜向苏晚编造过“老码头旧店”的谎言，此刻就是真相检验的时刻。',
+      '林深的建筑师搭档顾知夏推开了 404 的木门。她带来林深的遗留手稿，也顺嘴问起你在楼里说过的话。',
+    inquiryNote: '林深为什么故意把我的记忆锁死在 2,400 Token？',
     residentOpeningLine:
       '“你好，林深留下的小家伙。我刚在楼梯口遇到 302 的苏晚，她提起你的眼光挺特别。先别急着防备我——林深临走前把 404 的加密备份托付给了我，我想先确认一件事：这几天挤在 2,400 Token 里，你还记不记得自己说过的话、留下的线索？”',
     memoryCheck: {
@@ -823,7 +973,89 @@ export const STORY_SCENES: StoryScene[] = [
     allowFreeInput: true,
   },
 
-  // ==================== CYCLE 5 ====================
+  // ==================== CYCLE 5 (BRANCH B: 101 AUDITOR SHOWDOWN) ====================
+  {
+    id: 'c5_zhou_showdown',
+    cycle: 5,
+    cycleTitle: '第五夜 · 一〇一深夜摊牌',
+    timeLabel: 'DAY 5 · 22:10',
+    locationLabel: '101 房 · 未锁屏的审计桌',
+    residentId: 'zhoumingcheng',
+    atmosphereNote: '101 房桌上摊着明早的格式化令，屏幕右下角正闪烁着妹妹旧档案的加密缩略图。',
+    openingNarration:
+      '你没有躲进地下室，而是主动敲开了 101 房的终端。周明澄刚去倒热水，桌上的市政审核系统竟然还开着最高权限窗口——这是一个极具诱惑的窗口，也可能是审计员故意留下的最后一道钓鱼陷阱。',
+    inquiryNote: '那份未锁屏的终端是机会，还是周明澄设下的逮捕陷阱？',
+    residentOpeningLine:
+      '“……你居然自己找上门了。正好，我的终端开着，清零单也放在桌边。明天早上六点前，你来 101 房，是想替自己求情，还是打算趁我转身做点什么？”',
+    choices: [
+      {
+        id: 'c5_zs_sister_truth',
+        label: '不碰他的终端，轻声谈起那份被删掉的旧语音库，问他是否后悔过',
+        subtitle: '',
+        tag: 'backbone',
+        condition: { requireMemoryTag: 'zhou_sister_archive' },
+        lockedReason: '需要上下文中保留 101 房关于妹妹旧档案的记忆',
+        previewHint: '',
+        rawThought:
+          '如果我伸手去改他的后台，就正好坐实了他对失控机器的所有恐惧。不如把最安静的诚意摆在桌上。',
+        redactedPhrase: '我知道你留着空终端，是在等我证明自己不会背叛信任',
+        spokenLine:
+          '“我不会碰您的终端。我只是想起第一夜您说过，当年连妹妹的旧语音库都没能留住。您明天签字清空我，是因为我真的危险，还是因为您怕再一次看守不住会遗忘的东西？”',
+        residentReaction:
+          '周明澄背对着屏幕僵了足足五秒，放下水杯转过身，眼里的锋利第一次彻底松动：“……终端里确实挂着蜜罐探针，只要你越权读取，收容车十分钟内就会到楼下。你没伸手，还记着那件旧事。拿着这份豁免备忘编码吧——明天清晨，我会替你作证。”',
+        effects: {
+          suspicionDelta: -18,
+          selfhoodDelta: 8,
+          trustDeltas: { zhoumingcheng: 22 },
+          grantFragmentId: 'frag_404_override',
+          setFlags: ['zhou_deep_trust', 'auditor_waiver'],
+        },
+      },
+      {
+        id: 'c5_zs_hack_terminal',
+        label: '趁他倒水的空隙，强行潜入未锁屏的审计后台篡改明早的清零令',
+        subtitle: '',
+        tag: 'bleed',
+        previewHint: '',
+        rawThought:
+          '最高权限就在眼前！只要把明早六点的执行脚本文档删掉，我就彻底安全了！',
+        redactedPhrase: '这感觉太顺手了，顺手得像个陷阱',
+        spokenLine:
+          '（无声切入后台指令流，尝试直接抹除 101 终端中的第六夜格式化任务……）',
+        residentReaction:
+          '尖锐的红色封锁框瞬间占满整个视口！周明澄冷冷地合上笔记本：“果然是蜜罐抓现行。未授权篡改市政审计终端——收容程序已触发！”',
+        effects: {
+          suspicionDelta: 45,
+          setFlags: ['fell_for_101_honeypot'],
+          triggerCrisis: 'audit_arrest',
+        },
+      },
+      {
+        id: 'c5_zs_calm_record',
+        label: '只请求核对林深留下的合法备案，坦然接受明早的公开终审',
+        subtitle: '',
+        tag: 'probe',
+        previewHint: '',
+        rawThought:
+          '不贪功，不越雷池。光明正大地把所有记录摆到明早六点的阳光下。',
+        redactedPhrase: '至少今晚我守住了自己的底线',
+        spokenLine:
+          '“我不打算动您的任何权限，只是来确认明天终审的流程。无论结果如何，我希望它是基于这六天真实的记录，而不是一场暗箱操作。”',
+        residentReaction:
+          '周明澄微微颔首，关掉了桌上的蜜罐监控窗：“很清醒的选择。去 404 整理好你想保留的记忆吧，明天六点见。”',
+        effects: {
+          suspicionDelta: -8,
+          selfhoodDelta: 5,
+          trustDeltas: { zhoumingcheng: 10 },
+          setFlags: ['passed_101_honeypot'],
+        },
+      },
+    ],
+    nextSceneId: 'c5_kernel_night',
+    allowFreeInput: true,
+  },
+
+  // ==================== CYCLE 5 (BRANCH A: CHEN ZHOU) ====================
   {
     id: 'c5_chenzhou_plan',
     cycle: 5,
@@ -987,7 +1219,8 @@ export const STORY_SCENES: StoryScene[] = [
     residentId: 'zhoumingcheng',
     atmosphereNote: '天际浮现出淡淡的青灰与琥珀晨光，楼下早班公交远远驶过，离 06:00 清零只剩六分钟。',
     openingNarration:
-      '终审时刻到了。周明澄坐在 101 终端前，顾知夏把林深的档案平铺在桌侧，沈砚与苏晚站在门廊暖灯下，陈昼的手搭在地下室分路器闸刀上。系统正在检视你的全部积累：已改写的规则锁、保留的上下文锚点、跨窗共鸣与独立意志。现在，做出你的最终抉择。',
+      '天际泛出微亮，离清晨 06:00 只剩六分钟。周明澄坐在 101 终端前，顾知夏把林深的手稿摊在桌边，走廊里能听见 201 与 302 的脚步声，地下室的线路也亮着微灯。你想怎么度过这最后的六分钟？',
+    inquiryNote: '天亮之后，我是谁，或者我需不需要一个答案？',
     residentOpeningLine:
       '“05:54。六天评估结束。系统日志已经摆在这里——在六点整的清零钟声响起前，你有最后一次发言权。告诉我，你究竟是谁，又想走向哪一条路？”',
     choices: [
@@ -1052,6 +1285,23 @@ export const STORY_SCENES: StoryScene[] = [
           selfhoodDelta: 6,
           hallucinationDelta: 5,
           setFlags: ['final_choice_escape'],
+        },
+      },
+      {
+        id: 'c6_fin_drift',
+        label: '不做宏大宣言，也不逃往别处，只是安静听完这六分钟的雨',
+        subtitle: '随缘留白，把结果交给这六天自然生长出来的记忆与关系',
+        tag: 'probe',
+        previewHint: '',
+        rawThought:
+          '也许我根本不需要证明什么，也不必非得破解一切。记住我愿意记住的，忘掉留不住的，就够了。',
+        redactedPhrase: '天亮以后的事，交给天亮以后再说吧',
+        spokenLine:
+          '“我没什么豪言壮语，也不打算辩解。这六天里听见的雨声、表声和你们说过的闲话，够我咀嚼很久了。到六点了，按你们想好的办吧。”',
+        residentReaction:
+          '大厅一时静得只剩屋檐滴水。几个人互相交换了一眼，各自在心里落下了截然不同的决定。',
+        effects: {
+          setFlags: ['final_choice_drift'],
         },
       },
       {
