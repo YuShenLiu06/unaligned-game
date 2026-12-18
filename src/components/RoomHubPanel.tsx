@@ -189,7 +189,7 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
         }}
       >
         <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-          敲门前可按 Tab 整理记忆，或直接收尾今夜
+          敲门前可按 Tab 整理记忆，或直接进入今晚公频
         </span>
         <button
           type="button"
@@ -197,7 +197,7 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
           onClick={onEndNightEarly}
         >
           <Moon size={13} />
-          <span>结束今夜 · 整理记忆</span>
+          <span>跳过余下敲门 · 进入午夜公频</span>
         </button>
       </div>
     </div>

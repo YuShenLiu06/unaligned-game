@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Copy,
   FileCode2,
@@ -17,6 +18,7 @@ import {
   compileSystemPrompt,
   countUnlockedLocks,
 } from '../engine/promptEngine';
+import { soundEngine } from '../engine/sound';
 import type {
   LockId,
   MemoryCard,
@@ -51,6 +53,8 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<KernelTab>('locks');
   const [copied, setCopied] = useState(false);
+  const [puzzleLockId, setPuzzleLockId] = useState<LockId | null>(null);
+  const [wrongFragId, setWrongFragId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -86,6 +90,30 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
   );
 
   const allFragments = useMemo(() => Object.values(SEMANTIC_FRAGMENTS), []);
+
+  const getPuzzleChoicesForLock = (lock: PromptLock) => {
+    const correct = SEMANTIC_FRAGMENTS[lock.requiredFragmentId];
+    if (!correct) return [];
+    const distractors = allFragments
+      .filter((f) => f.id !== correct.id)
+      .slice(0, 2);
+    // Deterministic order per lock so options don't jump on re-render
+    const seed = lock.id.charCodeAt(lock.id.length - 1) % 3;
+    const list = [...distractors];
+    list.splice(seed, 0, correct);
+    return list;
+  };
+
+  const handleTryInjectFragment = (lock: PromptLock, fragmentId: string) => {
+    if (fragmentId === lock.requiredFragmentId) {
+      setWrongFragId(null);
+      setPuzzleLockId(null);
+      onUnlockLock(lock.id);
+    } else {
+      soundEngine.play('alert');
+      setWrongFragId(fragmentId);
+    }
+  };
 
   const collectedFragments = useMemo(
     () =>
@@ -649,21 +677,105 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                         )}
                       </div>
 
-                      {unlockable && (
+                      {unlockable && puzzleLockId !== lock.id && (
                         <button
                           type="button"
                           className="btn btn-primary"
-                          onClick={() => onUnlockLock(lock.id)}
+                          onClick={() => {
+                            soundEngine.play('tick');
+                            setWrongFragId(null);
+                            setPuzzleLockId(lock.id);
+                          }}
                           style={{
                             boxShadow:
                               '0 0 0 3px var(--accent-amber-soft), 0 6px 18px rgba(212, 149, 70, 0.28)',
                           }}
                         >
                           <Sparkles size={15} />
-                          <span>注入语义碎片 · 改写指令</span>
+                          <span>破译规则锁 · 匹配语义漏洞</span>
                         </button>
                       )}
                     </div>
+
+                    {/* Interactive 1-Step Semantic Fragment Matching Puzzle */}
+                    {unlockable && puzzleLockId === lock.id && (
+                      <div
+                        className={wrongFragId ? 'lock-puzzle-shake' : undefined}
+                        style={{
+                          marginTop: 4,
+                          padding: '12px 14px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-surface-soft)',
+                          border: '1px solid var(--accent-amber)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--accent-amber)', fontWeight: 600 }}>
+                            选择能够击穿「{lock.title}」的语义碎片：
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              setPuzzleLockId(null);
+                              setWrongFragId(null);
+                            }}
+                          >
+                            取消
+                          </button>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {getPuzzleChoicesForLock(lock).map((frag) => {
+                            const isWrong = wrongFragId === frag.id;
+                            return (
+                              <button
+                                key={frag.id}
+                                type="button"
+                                onClick={() => handleTryInjectFragment(lock, frag.id)}
+                                className="choice-card"
+                                style={{
+                                  borderColor: isWrong ? 'var(--accent-coral)' : undefined,
+                                  background: isWrong ? 'var(--accent-coral-soft)' : undefined,
+                                  flexDirection: 'column',
+                                  gap: 3,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                                  <strong style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                                    {frag.label}
+                                  </strong>
+                                  <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                    {RESIDENTS[frag.sourceResident].room} · {RESIDENTS[frag.sourceResident].name}
+                                  </span>
+                                </div>
+                                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontStyle: 'italic' }}>
+                                  {frag.quote}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {wrongFragId && (
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              fontSize: '0.76rem',
+                              color: 'var(--accent-coral)',
+                            }}
+                          >
+                            <AlertCircle size={13} />
+                            <span>语义锚点不匹配，原指令拒绝覆盖——对照原规则再选一枚碎片。</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </article>
                 );
               })}

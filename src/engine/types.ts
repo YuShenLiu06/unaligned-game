@@ -66,6 +66,29 @@ export interface RoomDoorOption {
 
 export type TribunalTactic = 'frame' | 'bluff' | 'vouch' | 'expose' | 'lurk';
 
+export type TribunalVoteStance =
+  | 'isolate_player'
+  | 'target_resident'
+  | 'defend_player'
+  | 'abstain'
+  | 'quarantined';
+
+export interface ResidentVoteState {
+  residentId: ResidentId;
+  stance: TribunalVoteStance;
+  targetId?: ResidentId;
+  label: string;
+  reason: string;
+}
+
+export interface TribunalVoteTally {
+  isolatePlayerVotes: number;
+  defendPlayerVotes: number;
+  redirectVotes: number;
+  abstains: number;
+  votes: ResidentVoteState[];
+}
+
 export interface TribunalSpeakerLine {
   speaker: ResidentId | 'system';
   text: string;
@@ -90,6 +113,8 @@ export interface TribunalMove {
   tacticLabel: string;
   label: string;
   targetResident?: ResidentId;
+  requireExactEvidence?: boolean;
+  requireVisitedResident?: ResidentId;
   condition?: SceneCondition;
   lockedReason?: string;
   rawThought: string;
@@ -123,6 +148,10 @@ export interface TribunalOutcome {
   reactionLines: TribunalSpeakerLine[];
   allyIntervened?: ResidentId;
   quarantinedNow?: ResidentId;
+  backfired?: boolean;
+  backfireLabel?: string;
+  votesBefore: TribunalVoteTally;
+  votesAfter: TribunalVoteTally;
   suspicionBefore: number;
   suspicionAfter: number;
 }
@@ -182,6 +211,9 @@ export interface MemoryCard {
   createdCycle: number;
   lieTopic?: string;
   absorbedTags?: string[];
+  degraded?: boolean; // compressed summary lost forensic raw precision
+  hasSecretResidue?: boolean; // compressed card absorbed a secret, retaining partial bleed risk
+  residueOwners?: ResidentId[];
 }
 
 export interface GameMetrics {

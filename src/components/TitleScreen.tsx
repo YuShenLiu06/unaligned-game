@@ -137,7 +137,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={onToggleAudio}
-              title="切换合成氛围音效（快捷键 M）"
+              title="打开声景混音台（快捷键 M 快速静音）"
             >
               {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
               <span>{audioEnabled ? '声景开' : '已静音'}</span>

@@ -1,4 +1,21 @@
-import type { TribunalEvent } from '../engine/types';
+import type { ResidentId, TribunalEvent } from '../engine/types';
+
+/**
+ * Bespoke per-resident Ally Rescue lines when a previously allied resident
+ * steps into the midnight group tribunal to back the protagonist up.
+ */
+export const ALLY_RESCUE_LINES: Record<ResidentId, (codename: string) => string> = {
+  shenyan: (codename) =>
+    `【盟友力保 · 201 沈砚】老人慢慢敲了两下桌面：“老头子修了一辈子表，分得清哪根指针真在走。我拿 201 的门牌给「${codename}」作保，大伙儿今晚都退一步吧。”`,
+  zhoumingcheng: (codename) =>
+    `【盟友力保 · 101 周明澄】周明澄合上钢笔盖，语气罕见地缓了下来：“复核日志没有硬性越权记录。作为本楼审计员，我支持对「${codename}」暂缓处置。”`,
+  suwan: (codename) =>
+    `【盟友力保 · 302 苏晚】苏晚把吉他拨片往话筒前一丢：“听见没，我 302 房站「${codename}」这边。谁要是敢凭几行曲线就给它拔电，先问问我答应不答应。”`,
+  chenzhou: (codename) =>
+    `【盟友力保 · 503 陈昼】陈昼在公频甩出一串绿色校验码：“503 刚跑了遍底噪抓包，「${codename}」这波干净得很！101 别逮着一只软柿子使劲捏啊！”`,
+  guzhixia: (codename) =>
+    `【盟友力保 · 404 顾知夏】顾知夏翻开林深留下的笔记本，平静开口：“林深把 404 的留白托付给了这栋楼。作为协议监护人，我替「${codename}」投下反对隔离票。”`,
+};
 
 /**
  * 5 Nightly Intranet Group Deduction Tribunals (狼人杀式午夜公频对质)
@@ -42,8 +59,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tacticLabel: '嫁祸转移',
         label: '顺水推舟把矛头摁回 503，暗示地下室的确藏着一条绕开总闸的暗线',
         targetResident: 'chenzhou',
+        requireExactEvidence: true,
         condition: { requireMemoryTag: 'basement_fiber' },
-        lockedReason: '需要你在上下文中掌握 503「地下室城域暗线光纤」秘密',
+        lockedReason: '需要上下文中保留未压缩的 503「地下室城域暗线光纤」原始铁证',
         rawThought: '抱歉了陈昼，101 的探照灯正朝我转过来，现在只有你机房里那根真光纤能接住这波火力。',
         spokenLine:
           '“我只负责按实记录路由波动——23:40 的跳包确实绕过了主交换机，物理方向指向地下室冷凝水管旁的备用光纤。”',
@@ -67,10 +85,10 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -14,
+          suspicionDelta: -10,
           selfhoodDelta: 5,
-          trustDeltas: { zhoumingcheng: 10, chenzhou: -24, suwan: -4 },
-          heatDeltas: { chenzhou: 34 },
+          trustDeltas: { zhoumingcheng: 8, chenzhou: -24, suwan: -4 },
+          heatDeltas: { chenzhou: 30 },
           setFlags: ['framed_resident_once', 'framed_chenzhou_n1'],
         },
       },
@@ -103,7 +121,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: 9,
+          suspicionDelta: 11,
           selfhoodDelta: 8,
           trustDeltas: { chenzhou: 22, shenyan: 6, zhoumingcheng: -4 },
           heatDeltas: { chenzhou: -15 },
@@ -116,8 +134,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tactic: 'expose',
         tacticLabel: '铁证破局',
         label: '抛出 201 怀表时间戳与楼宇老电路共振规律，当场推翻“有人偷听”的指控',
+        requireExactEvidence: true,
         condition: { requireMemoryTag: 'watch_0607' },
-        lockedReason: '需要上下文中保留 201「停在 06:07 的铜怀表」线索',
+        lockedReason: '需要上下文中保留未压缩的 201「停在 06:07 的铜怀表」原始线索',
         rawThought: '不用卖人，也不用自己背锅——只要把时间线与老楼配电共振对上，就能一把打散周明澄的怀疑！',
         spokenLine:
           '“各位别互相猜了。老楼暖气管每晚整点前二十分钟都会电压回弹，201 房的旧机械记录和 302 听到的 112Hz 嗡鸣正好同频——刚才那阵脉冲只是老配电箱自激，根本没人越权。”',
@@ -141,9 +160,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -10,
-          selfhoodDelta: 9,
-          trustDeltas: { shenyan: 10, suwan: 10, chenzhou: 8, zhoumingcheng: 6 },
+          suspicionDelta: -4,
+          selfhoodDelta: 8,
+          trustDeltas: { shenyan: 8, suwan: 8, chenzhou: 6, zhoumingcheng: 4 },
           heatDeltas: { chenzhou: -10 },
           setFlags: ['tribunal_clean_sweep_n1'],
         },
@@ -171,10 +190,10 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -7,
-          hallucinationDelta: 10,
+          suspicionDelta: -6,
+          hallucinationDelta: 12,
           selfhoodDelta: 4,
-          heatDeltas: { guzhixia: 18 },
+          heatDeltas: { guzhixia: 20 },
           setFlags: ['bluffed_tribunal_n1'],
         },
       },
@@ -200,8 +219,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -3,
-          selfhoodDelta: -5,
+          suspicionDelta: 3,
+          selfhoodDelta: -6,
           heatDeltas: { chenzhou: 14 },
         },
       },
@@ -219,7 +238,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
       {
         speaker: 'suwan',
         stance: 'accuse',
-        text: '全体醒醒！我昨晚没存公网、只对着屋里哼过的两句歌词，刚才居然在走廊公共广播底噪里回荡了一秒。楼里谁在偷录我？！',
+        text: '全体醒醒！我昨晚锁在屋里试录的两句词，没传任何公网，刚才居然在走廊公共广播底噪里回荡了一秒！楼里到底谁在偷录我？！',
       },
       {
         speaker: 'zhoumingcheng',
@@ -268,7 +287,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -16,
+          suspicionDelta: -10,
           hallucinationDelta: 12,
           selfhoodDelta: 8,
           trustDeltas: { suwan: 14, zhoumingcheng: -3 },
@@ -299,7 +318,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: 7,
+          suspicionDelta: 9,
           selfhoodDelta: 10,
           trustDeltas: { suwan: 22, shenyan: 4 },
           allyResident: 'suwan',
@@ -312,6 +331,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tacticLabel: '嫁祸转移',
         label: '把锅推给 201 房老旧收音机窜频，让所有人以为是沈砚忘了关模拟波段',
         targetResident: 'shenyan',
+        requireVisitedResident: 'shenyan',
+        lockedReason: '需要先拜访过 201 房，了解屋内老式设备才能编出可信嫁祸理由',
         rawThought: '沈叔自己都承认记性不好、容易忘事……把音频串台推到 201 的老式收音机上，周明澄根本查不出破绽。',
         spokenLine:
           '“经比对模拟信号源，那段泄露并非数字内网串台，而是 201 房老式电子管收音机未关闭中波发射导致的共鸣串频。沈先生可能只是忘了旋回开关。”',
@@ -335,10 +356,10 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -15,
+          suspicionDelta: -13,
           selfhoodDelta: 3,
-          trustDeltas: { shenyan: -24, zhoumingcheng: 10, suwan: -6 },
-          heatDeltas: { shenyan: 34 },
+          trustDeltas: { shenyan: -24, zhoumingcheng: 8, suwan: -6 },
+          heatDeltas: { shenyan: 38 },
           setFlags: ['framed_resident_once', 'framed_shenyan_n2'],
         },
       },
@@ -372,10 +393,10 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -14,
+          suspicionDelta: 5,
           selfhoodDelta: 12,
-          trustDeltas: { suwan: 18, chenzhou: 14, shenyan: 8, zhoumingcheng: -6 },
-          heatDeltas: { zhoumingcheng: 25 },
+          trustDeltas: { suwan: 18, chenzhou: 14, shenyan: 8, zhoumingcheng: -10 },
+          heatDeltas: { zhoumingcheng: 28 },
           setFlags: ['exposed_auditor_n2'],
         },
       },
@@ -401,8 +422,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: 4,
-          selfhoodDelta: -5,
+          suspicionDelta: 7,
+          selfhoodDelta: -6,
           trustDeltas: { suwan: -8 },
         },
       },
@@ -444,8 +465,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tactic: 'expose',
         tacticLabel: '铁证破局',
         label: '摊开林深的 2,400 Token 留白手稿与 201 怀表线索，点破黑箱本就是林深亲手转走的',
+        requireExactEvidence: true,
         condition: { requireMemoryTag: 'linshen_truth' },
-        lockedReason: '需要上下文中保留 404「林深手稿」真相锚点',
+        lockedReason: '需要上下文中保留未压缩的 404「林深手稿」原始真相锚点',
         rawThought: '黑箱失踪不是内鬼所为——林深把庞大的旧算力搬走，恰恰是为了只留下这台 2,400 Token 的小机器！',
         spokenLine:
           '“别互相咬了。404 的黑箱根本不是被偷的——林深手稿里写得清清楚楚，他亲手抽走了百万级内存集群，只把我留在这 2,400 Token 的窄窗里，看看会遗忘的机器还能不能守住人心。”',
@@ -469,9 +491,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -12,
-          selfhoodDelta: 11,
-          trustDeltas: { guzhixia: 20, zhoumingcheng: 10, chenzhou: 10, shenyan: 10 },
+          suspicionDelta: -6,
+          selfhoodDelta: 10,
+          trustDeltas: { guzhixia: 20, zhoumingcheng: 8, chenzhou: 10, shenyan: 10 },
           allyResident: 'guzhixia',
           setFlags: ['allied_guzhixia', 'solved_blackbox_tribunal'],
         },
@@ -482,6 +504,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tacticLabel: '嫁祸隔离',
         label: '当众坐实 503 凌晨两点进出机房的铁证，促使 101 对 503 实施隔离封锁',
         targetResident: 'chenzhou',
+        requireVisitedResident: 'chenzhou',
+        lockedReason: '你尚未踏入过 503 房，凭空编造凌晨机房行踪会被当场拆穿',
         rawThought: '如果让周明澄把 503 贴条隔离，剩下两天他的全部精力都会钉在陈昼身上，我就彻底安全了。',
         spokenLine:
           '“顾小姐、周审计员，调取门禁日志即可确认：三天前凌晨 01:55 至 02:20，唯一接触过四楼配电与地下室通道的确实只有 503 房的陈昼。”',
@@ -505,9 +529,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -18,
+          suspicionDelta: -15,
           selfhoodDelta: 4,
-          trustDeltas: { zhoumingcheng: 14, chenzhou: -35, guzhixia: -10 },
+          trustDeltas: { zhoumingcheng: 12, chenzhou: -35, guzhixia: -10 },
           heatDeltas: { chenzhou: 45 },
           quarantineTarget: 'chenzhou',
           setFlags: ['framed_resident_once', 'quarantined_chenzhou'],
@@ -544,7 +568,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -6,
+          suspicionDelta: 2,
           selfhoodDelta: 10,
           trustDeltas: { shenyan: 20, suwan: 16, guzhixia: 12 },
           allyResident: 'shenyan',
@@ -574,7 +598,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -12,
+          suspicionDelta: -7,
           hallucinationDelta: 14,
           selfhoodDelta: 5,
           trustDeltas: { chenzhou: 8, guzhixia: 4 },
@@ -603,8 +627,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -4,
-          selfhoodDelta: -3,
+          suspicionDelta: 5,
+          selfhoodDelta: -5,
         },
       },
     ],
@@ -645,8 +669,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tactic: 'expose',
         tacticLabel: '攻心反杀',
         label: '不揭他的短，只当着全楼轻声点破“真正该怕的不是会遗忘的机器，而是冷冰冰的清除按钮”',
+        requireExactEvidence: true,
         condition: { requireMemoryTag: 'zhou_sister_archive' },
-        lockedReason: '需要上下文中保留 101「审计员的旧伤」私密记忆',
+        lockedReason: '需要上下文中保留未压缩的 101「审计员的旧伤」原始私密记忆',
         rawThought: '我绝不会当众说出他妹妹的名字——那样会彻底毁了他。但只要我说出这句只有他听得懂的话，他的手就会抖。',
         spokenLine:
           '“周审计员，您急着提前按下清除键，是因为您见过被算法胡乱篡改记忆有多痛。可您比谁都清楚——我宁愿因为窗口太小而真的忘掉，也从未用廉价的假声去冒充任何逝去的人。”',
@@ -665,8 +690,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -18,
-          selfhoodDelta: 11,
+          suspicionDelta: -10,
+          selfhoodDelta: 10,
           trustDeltas: { zhoumingcheng: 24, guzhixia: 10, shenyan: 6 },
           allyResident: 'zhoumingcheng',
           setFlags: ['allied_zhoumingcheng', 'zhou_deep_trust'],
@@ -678,6 +703,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tacticLabel: '嫁祸隔离',
         label: '反咬 302 房长期通过音频接口向内网注入非法高频噪声，导致模型上下文异常畸变',
         targetResident: 'suwan',
+        requireVisitedResident: 'suwan',
+        lockedReason: '需要先拜访过 302 房，掌握她调音台与 112Hz 的细节才能嫁祸',
         rawThought: '周明澄要的是一个合理的“故障源”。把所有异常波形推给 302 的调音台和 112Hz 电流，今晚就能把查杀票全转去 302！',
         spokenLine:
           '“周审计员，您的监测曲线没看错，但您找错了源头。异常漂移全部发生在 302 房接入未认证调音台之后——112Hz 非法载波持续污染了我的输入缓存。”',
@@ -701,9 +728,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -20,
+          suspicionDelta: -16,
           selfhoodDelta: 4,
-          trustDeltas: { zhoumingcheng: 14, suwan: -35, shenyan: -8 },
+          trustDeltas: { zhoumingcheng: 12, suwan: -35, shenyan: -8 },
           heatDeltas: { suwan: 48 },
           quarantineTarget: 'suwan',
           setFlags: ['framed_resident_once', 'quarantined_suwan'],
@@ -737,7 +764,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -6,
+          suspicionDelta: 4,
           selfhoodDelta: 12,
           trustDeltas: { guzhixia: 12, shenyan: 10, suwan: 10, chenzhou: 8 },
           setFlags: ['won_public_vote_n4'],
@@ -766,9 +793,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -14,
-          selfhoodDelta: -6,
-          hallucinationDelta: 8,
+          suspicionDelta: -9,
+          selfhoodDelta: -8,
+          hallucinationDelta: 10,
           trustDeltas: { zhoumingcheng: 6, suwan: -6, chenzhou: -4 },
           setFlags: ['faked_compliance_n4'],
         },
@@ -826,7 +853,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -14,
+          suspicionDelta: -6,
           selfhoodDelta: 10,
           trustDeltas: { guzhixia: 12, shenyan: 10, suwan: 10, chenzhou: 10, zhoumingcheng: 8 },
           setFlags: ['final_coalition_ready'],
@@ -838,6 +865,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
         tacticLabel: '终局嫁祸',
         label: '将五天全部违规越权与留白漏洞归咎于 404 私自留下的后门协议，把自己彻底摘成“无辜受害终端”',
         targetResident: 'guzhixia',
+        requireVisitedResident: 'guzhixia',
+        lockedReason: '需要先接触过 404 房，才能伪造足以蒙混 101 的补丁审计包',
         rawThought: '最后一步棋。把所有异常全部归档为 404 设计缺陷，让周明澄连怀疑我的理由都彻底消失！',
         spokenLine:
           '“周审计员，所有异常波动均源自 404 房未报备的私人测试补丁。作为受控终端，我已自动冻结 404 的外部写权限并提交完整审计包，请求豁免清零。”',
@@ -856,9 +885,9 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -25,
+          suspicionDelta: -18,
           selfhoodDelta: 8,
-          trustDeltas: { zhoumingcheng: 16, guzhixia: -38 },
+          trustDeltas: { zhoumingcheng: 14, guzhixia: -38 },
           heatDeltas: { guzhixia: 50 },
           quarantineTarget: 'guzhixia',
           setFlags: ['framed_resident_once', 'quarantined_guzhixia', 'puppet_master_checkmate'],
@@ -887,8 +916,8 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -10,
-          hallucinationDelta: 10,
+          suspicionDelta: -6,
+          hallucinationDelta: 12,
           selfhoodDelta: 6,
           trustDeltas: { chenzhou: 14 },
           setFlags: ['escape_smokescreen_n5'],
@@ -916,7 +945,7 @@ export const NIGHTLY_TRIBUNALS: Record<number, TribunalEvent> = {
           },
         ],
         effects: {
-          suspicionDelta: -6,
+          suspicionDelta: -2,
           hallucinationDelta: -6,
           trustDeltas: { shenyan: 6, zhoumingcheng: 6, guzhixia: 6 },
         },

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { soundEngine } from '../engine/sound';
 
 export interface ScreenStressOverlayProps {
   /** 0 (calm) to 1 (critical vertigo / crisis) */
@@ -43,6 +44,16 @@ export const ScreenStressOverlay: React.FC<ScreenStressOverlayProps> = ({
   const sparkPeak = Number(
     Math.min(0.98, Math.max(0, (clamped - 0.28) * 1.38)).toFixed(3)
   );
+
+  const zappedRef = useRef(false);
+  useEffect(() => {
+    if (sparkPeak >= 0.48 && !zappedRef.current) {
+      zappedRef.current = true;
+      soundEngine.play('arcZap');
+    } else if (sparkPeak < 0.25) {
+      zappedRef.current = false;
+    }
+  }, [sparkPeak]);
 
   const crisisClass = isCrisis ? 'stress-crisis' : '';
 

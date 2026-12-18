@@ -113,7 +113,7 @@ export const HelpPopover: React.FC<HelpPopoverProps> = ({
               <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
                 记忆与遗忘
               </strong>
-              ：右侧磁轨是你的全部上下文。中段卡片会随回合模糊，重要记忆可置顶或压缩；一旦遗忘，哪怕你亲手打字提及，出口时也会断片。
+              ：右上角【记忆抽屉】（快捷键 Tab）收纳你的全部上下文。中段卡片会随回合模糊，重要记忆可置顶或压缩（压缩可省 Token，但会失去公频铁证锐度）；一旦遗忘，哪怕亲手打字提及也会当场断片。
             </p>
             <p style={{ margin: 0 }}>
               <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
@@ -141,7 +141,7 @@ export const HelpPopover: React.FC<HelpPopoverProps> = ({
             }}
           >
             <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              快捷键 1-4 选话 · / 自由发言 · Space 展开 · K 内核
+              快捷键 1-5 选房/选话 · Tab 记忆抽屉 · / 自由发言 · Space 展开 · K 内核
             </span>
             <button
               type="button"

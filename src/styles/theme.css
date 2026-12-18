@@ -75,7 +75,9 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
+  --radius-pill: 999px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-fast: 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 *,
@@ -301,11 +303,13 @@ select:focus-visible {
 
 /* ==================== LIVING SINGLE-STAGE CANVAS ==================== */
 .stage-root {
-  position: relative;
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
-  width: 100%;
   overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
   transition: filter 480ms var(--ease);
@@ -404,29 +408,49 @@ select:focus-visible {
 
 .fx-glass-plate {
   position: fixed;
-  inset: 0;
+  top: 52px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 36;
   pointer-events: none;
   background-image: url('/assets/fx-glass-cracks.jpg');
   background-size: cover;
   background-position: center;
   mix-blend-mode: screen;
-  filter: contrast(1.22) brightness(0.92);
+  /* Warm sepia-amber harmonization so cracks blend into tungsten gouache rooms with zero cold-blue clash */
+  filter: contrast(1.16) brightness(0.84) sepia(0.32) hue-rotate(-10deg);
+  /* Soft vertical feather at top edge so fractures fade cleanly below the 52px topbar without a hard seam */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, black 9%, black 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, black 9%, black 100%);
   transition: opacity 520ms var(--ease);
+}
+
+.fx-glass-plate.stress-crisis {
+  top: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .fx-spark-plate {
   position: fixed;
-  inset: 0;
+  top: 52px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 37;
   pointer-events: none;
   background-image: url('/assets/fx-electric-spark.jpg');
   background-size: cover;
   background-position: center;
   mix-blend-mode: screen;
-  filter: contrast(1.18) brightness(1.14);
+  filter: contrast(1.14) brightness(1.06) sepia(0.22) hue-rotate(-6deg);
   opacity: 0;
   will-change: opacity, transform;
+}
+
+.fx-spark-plate.stress-crisis {
+  top: 0;
 }
 
 /* Isolate Top-Left vs Bottom-Right corner arcs so each fires organically & independently */
@@ -637,10 +661,10 @@ select:focus-visible {
 
 .crisis-panel {
   position: relative;
-  z-index: 2;
+  z-index: 40;
   width: min(640px, 100%);
   padding: 28px 30px;
-  background: rgba(24, 20, 19, 0.88);
+  background: rgba(24, 20, 19, 0.92);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(201, 104, 86, 0.55);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(201, 104, 86, 0.14);
@@ -702,16 +726,20 @@ select:focus-visible {
   gap: 16px;
 }
 
-/* Minimalist bottom composer dock */
+/* Minimalist bottom composer dock — above vertigo vignette & glass layers so choices stay crisp! */
 .stage-composer {
   position: relative;
-  z-index: 15;
+  z-index: 40;
   flex-shrink: 0;
   padding: 12px 24px 18px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface-soft);
+  background: var(--bg-surface);
   backdrop-filter: blur(14px);
   user-select: none;
+}
+
+.mobile-metrics-strip {
+  display: none;
 }
 
 .stage-composer input[type='text'] {
@@ -973,13 +1001,28 @@ select:focus-visible {
 }
 
 .resident-portrait-frame {
-  width: 52px;
-  height: 52px;
+  position: relative;
+  width: 58px;
+  height: 58px;
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   flex-shrink: 0;
   background: var(--bg-elevated);
+  transition: border-color 200ms var(--ease), box-shadow 200ms var(--ease);
+}
+
+.resident-portrait-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 16px 4px rgba(14, 12, 10, 0.62);
+}
+
+[data-theme='light'] .resident-portrait-frame::after {
+  box-shadow: inset 0 0 10px 2px rgba(34, 31, 27, 0.14);
 }
 
 .resident-portrait-frame img {
@@ -988,6 +1031,114 @@ select:focus-visible {
   object-fit: cover;
   object-position: center 20%;
   display: block;
+  filter: contrast(1.03) brightness(0.92) saturate(0.94);
+}
+
+[data-theme='light'] .resident-portrait-frame img {
+  filter: none;
+}
+
+.resident-portrait-frame.stance-accuse {
+  border-color: rgba(201, 104, 86, 0.72);
+  box-shadow: 0 0 12px rgba(201, 104, 86, 0.25);
+}
+
+.resident-portrait-frame.stance-ally {
+  border-color: rgba(106, 155, 131, 0.72);
+  box-shadow: 0 0 12px rgba(106, 155, 131, 0.25);
+}
+
+.resident-portrait-frame.stance-reveal {
+  border-color: rgba(201, 143, 70, 0.72);
+  box-shadow: 0 0 12px rgba(201, 143, 70, 0.22);
+}
+
+.post-turn-deltas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  animation: fadeIn 260ms var(--ease);
+}
+
+.delta-chip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.delta-chip.delta-pos {
+  color: var(--accent-sage);
+  border-color: rgba(106, 155, 131, 0.3);
+}
+
+.delta-chip.delta-warn {
+  color: var(--accent-coral);
+  border-color: rgba(201, 104, 86, 0.32);
+}
+
+.delta-chip.delta-plum {
+  color: var(--accent-plum);
+  border-color: rgba(157, 124, 173, 0.32);
+}
+
+/* Tribunal Live Vote Board & Sticky Consensus Header */
+.tribunal-sticky-strip {
+  position: sticky;
+  top: -28px;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  margin: 0 -2px;
+  border-radius: 10px;
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44);
+}
+
+.tribunal-vote-bar {
+  display: flex;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--bg-hover);
+  gap: 2px;
+}
+
+.tribunal-reaction-item {
+  animation: verdictPop 280ms var(--ease) both;
+}
+
+@keyframes puzzleShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.lock-puzzle-shake {
+  animation: puzzleShake 340ms ease-in-out;
 }
 
 .entry-ai {
@@ -1199,6 +1350,29 @@ input[type='range'].editorial-range::-webkit-slider-thumb {
   }
   .topbar-metrics {
     display: none;
+  }
+  .mobile-metrics-strip {
+    position: relative;
+    z-index: 47;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    height: 28px;
+    padding: 0 12px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    background: var(--bg-surface-soft);
+    border-bottom: 1px solid var(--border-subtle);
+    backdrop-filter: blur(10px);
+    flex-shrink: 0;
+  }
+  .fx-glass-plate,
+  .fx-spark-plate {
+    top: 80px;
+  }
+  .tribunal-sticky-strip {
+    top: -16px;
   }
   .stage-stream {
     padding: 16px 14px 20px;

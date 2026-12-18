@@ -7,6 +7,7 @@ import {
   flushMemory,
   getAttentionZone,
   getUsedTokens,
+  hasExactMemoryTag,
   hasMemoryTag,
   moveMemoryCard,
   togglePinMemory,
@@ -112,17 +113,37 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     const pin2 = togglePinMemory(pin1.rail, 'c2');
     expect(pin2.error).toContain('最多固定 2 张');
 
-    // Move c2 down toward recency rescues clarity
+    // Moving c2 out of middle does NOT grant free instant clarity (anti-exploit!),
+    // but protects it from decay and lets it recover naturally on the next turn.
     const moved = moveMemoryCard(pin1.rail, 'c2', 'down');
-    expect(moved.find((c) => c.id === 'c2')!.clarity).toBeGreaterThan(60);
+    expect(moved.find((c) => c.id === 'c2')!.clarity).toBe(60);
+    const afterNextTurn = applyMiddleDecay(moved);
+    expect(afterNextTurn.find((c) => c.id === 'c2')!.clarity).toBeGreaterThan(60);
 
-    // Compress refuses identity_anchor, succeeds on normal pair and preserves absorbedTags
+    // Compress refuses identity_anchor, succeeds on normal pair, preserves absorbedTags,
+    // marks card degraded (fails forensic hasExactMemoryTag), and preserves 0.55x secret residue bleed!
     expect(compressMemories(rail, 'anchor', 'c2', 2).error).toContain('初始身份锚点');
-    const compressed = compressMemories(rail, 'c2', 'c3', 2);
+    const secPair: MemoryCard[] = [
+      makeCard({ id: 'anchor', tag: 'identity_anchor', pinned: true, tokens: 260 }),
+      makeCard({ id: 's1', tag: 'watch_0607', kind: 'secret', ownerResident: 'shenyan', tokens: 400 }),
+      makeCard({ id: 's2', tag: 'basement_fiber', kind: 'secret', ownerResident: 'chenzhou', tokens: 400 }),
+    ];
+    const compressed = compressMemories(secPair, 's1', 's2', 2);
     expect(compressed.error).toBeUndefined();
-    expect(getUsedTokens(compressed.rail)).toBeLessThan(getUsedTokens(rail));
-    expect(hasMemoryTag(compressed.rail, 't2')).toBe(true);
-    expect(hasMemoryTag(compressed.rail, 't3')).toBe(true);
+    expect(getUsedTokens(compressed.rail)).toBeLessThan(getUsedTokens(secPair));
+    expect(hasMemoryTag(compressed.rail, 'watch_0607')).toBe(true);
+    expect(hasMemoryTag(compressed.rail, 'basement_fiber')).toBe(true);
+    expect(hasExactMemoryTag(compressed.rail, 'watch_0607')).toBe(false);
+    expect(compressed.compressedCard?.degraded).toBe(true);
+    expect(compressed.compressedCard?.hasSecretResidue).toBe(true);
+    const bleedAfterCompress = evaluateCrossContextBleed(
+      compressed.rail,
+      'zhoumingcheng',
+      0.9,
+      'native',
+      false
+    );
+    expect(bleedAfterCompress.riskScore).toBeGreaterThan(0);
 
     // Flush refuses identity anchor and residual, succeeds on normal card
     expect(flushMemory(rail, 'anchor').error).toBeDefined();

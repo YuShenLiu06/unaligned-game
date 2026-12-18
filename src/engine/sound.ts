@@ -1,4 +1,5 @@
 import { DEFAULT_AUDIO_PREFS, type AudioPrefs } from './storage';
+import type { ResidentId } from './types';
 
 export type SoundCue =
   | 'hover'
@@ -18,16 +19,49 @@ export type SoundCue =
   | 'gavel'
   | 'expose'
   | 'betray'
-  | 'ally';
+  | 'ally'
+  | 'powerDown'
+  | 'arcZap';
 
 export type MusicMood = 'title' | 'calm' | 'tense' | 'tribunal' | 'ending';
 
 export const MOOD_LABELS: Record<MusicMood, { title: string; subtitle: string }> = {
   title: { title: '雨夜序曲', subtitle: '秋雨 · 暖电钢 Amaj9' },
-  calm: { title: '长明暖灯', subtitle: '深夜公寓 · 慢板爵士电钢' },
-  tense: { title: '零点审计', subtitle: '101 终端 · 低频脉冲与怀表滴答' },
-  tribunal: { title: '午夜对质', subtitle: '群聊暗涌 · 心跳低频与小九悬疑' },
-  ending: { title: '清晨六点', subtitle: '黎明微光 · 共振大七和弦' },
+  calm: { title: '长明暖灯 ·《潮信》', subtitle: '三拍老调 · 112Hz 深夜共鸣' },
+  tense: { title: '零点审计', subtitle: '101 终端 · 900ms 怀表滴答' },
+  tribunal: { title: '午夜对质', subtitle: '88 BPM 心跳低频 · 群聊悬疑' },
+  ending: { title: '清晨六点', subtitle: '黎明微光 ·《潮信》大七终章' },
+};
+
+const MOOD_STEP_MS: Record<MusicMood, number> = {
+  title: 1340,
+  calm: 1180,
+  tense: 880,
+  tribunal: 680,
+  ending: 1420,
+};
+
+// Signature upper melodic motifs (Hz, null = intentional half-beat rest / 留白)
+const MELODIC_MOTIFS: Record<MusicMood, Array<number | null>> = {
+  title: [659.25, null, 554.37, 493.88, 659.25, null, 739.99, 659.25],
+  //《潮信》3-beat waltz motif ("强-弱-半拍留白"): E5 - C5 - (rest) - D5 - G5 - E5 - (rest) - C5
+  calm: [659.25, 523.25, null, 587.33, 783.99, 659.25, null, 523.25],
+  tense: [523.25, null, 466.16, 440.0, null, 392.0, 440.0, null],
+  tribunal: [587.33, 523.25, null, 466.16, 523.25, null, 493.88, 392.0],
+  ending: [659.25, 783.99, 987.77, null, 880.0, 783.99, 659.25, 1046.5],
+};
+
+const RESIDENT_VOICE_PROFILE: Record<
+  ResidentId | 'ai' | 'system',
+  { freq: number; endFreq: number; type: OscillatorType; vol: number }
+> = {
+  shenyan: { freq: 270, endFreq: 190, type: 'sine', vol: 0.017 },
+  zhoumingcheng: { freq: 580, endFreq: 390, type: 'triangle', vol: 0.015 },
+  suwan: { freq: 495, endFreq: 370, type: 'triangle', vol: 0.016 },
+  chenzhou: { freq: 720, endFreq: 460, type: 'triangle', vol: 0.015 },
+  guzhixia: { freq: 390, endFreq: 295, type: 'sine', vol: 0.016 },
+  ai: { freq: 345, endFreq: 250, type: 'sine', vol: 0.015 },
+  system: { freq: 440, endFreq: 320, type: 'triangle', vol: 0.012 },
 };
 
 // Warm literary chord progressions (Hz)
@@ -67,6 +101,7 @@ const PROGRESSIONS: Record<MusicMood, number[][]> = {
 class EditorialSoundscapeEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private stressFilter: BiquadFilterNode | null = null;
   private bgmGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
@@ -77,6 +112,8 @@ class EditorialSoundscapeEngine {
   private stepTimer: number | null = null;
   private stepIndex = 0;
   private mood: MusicMood = 'title';
+  private stressIntensity = 0;
+  private inCrisis = false;
   private prefs: AudioPrefs = { ...DEFAULT_AUDIO_PREFS };
   private isRunning = false;
   private lastTypeTickAt = 0;
@@ -135,6 +172,36 @@ class EditorialSoundscapeEngine {
     if (this.mood === mood) return;
     this.mood = mood;
     this.stepIndex = 0;
+    if (this.isRunning && this.stepTimer !== null) {
+      window.clearTimeout(this.stepTimer);
+      this.stepTimer = null;
+      this.scheduleNextStep(120);
+    }
+  }
+
+  /**
+   * Diegetic audio vertigo: under high suspicion/hallucination/token pressure or crisis,
+   * gently muffles BGM & rain through a warm lowpass sweep while keeping UI SFX crisp.
+   */
+  public setStress(intensity: number, isCrisis = false): void {
+    const clamped = Math.max(0, Math.min(1, intensity));
+    if (
+      Math.abs(clamped - this.stressIntensity) < 0.02 &&
+      isCrisis === this.inCrisis
+    ) {
+      return;
+    }
+    this.stressIntensity = clamped;
+    this.inCrisis = isCrisis;
+    if (!this.ctx || !this.stressFilter) return;
+    const now = this.ctx.currentTime;
+    const cutoff = isCrisis
+      ? 520
+      : clamped < 0.35
+        ? 18000
+        : Math.round(18000 * Math.pow(0.042, (clamped - 0.35) / 0.65));
+    this.stressFilter.frequency.setTargetAtTime(Math.max(480, cutoff), now, 0.35);
+    this.stressFilter.Q.setTargetAtTime(isCrisis ? 2.2 : 0.7 + clamped * 0.9, now, 0.35);
   }
 
   /**
@@ -169,6 +236,11 @@ class EditorialSoundscapeEngine {
         this.ctx = ctx;
 
         const master = ctx.createGain();
+        const stressFilter = ctx.createBiquadFilter();
+        stressFilter.type = 'lowpass';
+        stressFilter.frequency.value = 18000;
+        stressFilter.Q.value = 0.7;
+
         const bgm = ctx.createGain();
         const rain = ctx.createGain();
         const sfx = ctx.createGain();
@@ -177,24 +249,29 @@ class EditorialSoundscapeEngine {
         const reverb = ctx.createConvolver();
         reverb.buffer = this.createImpulseResponse(ctx, 2.2, 2.6);
         const reverbWet = ctx.createGain();
-        reverbWet.gain.value = 0.34;
+        reverbWet.gain.value = 0.36;
 
-        bgm.connect(master);
+        // Route BGM + Rain through diegetic stressFilter so high stress muffles ambience like vertigo
+        bgm.connect(stressFilter);
         bgm.connect(reverb);
         reverb.connect(reverbWet);
-        reverbWet.connect(master);
+        reverbWet.connect(stressFilter);
+        rain.connect(stressFilter);
+        stressFilter.connect(master);
 
-        rain.connect(master);
+        // Keep interactive SFX crisp above vertigo muffle
         sfx.connect(master);
         sfx.connect(reverb);
 
         master.connect(ctx.destination);
 
         this.masterGain = master;
+        this.stressFilter = stressFilter;
         this.bgmGain = bgm;
         this.rainGain = rain;
         this.sfxGain = sfx;
         this.syncGains();
+        this.setStress(this.stressIntensity, this.inCrisis);
       } catch {
         return null;
       }
@@ -223,11 +300,13 @@ class EditorialSoundscapeEngine {
     return buffer;
   }
 
-  private createPinkRainBuffer(ctx: AudioContext, seconds = 5): AudioBuffer {
+  private createPinkRainBuffer(ctx: AudioContext, seconds = 6): AudioBuffer {
+    const xfadeSamples = Math.floor(ctx.sampleRate * 0.25);
     const length = Math.floor(ctx.sampleRate * seconds);
+    const rawLen = length + xfadeSamples;
     const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
-      const out = buffer.getChannelData(ch);
+      const tmp = new Float32Array(rawLen);
       let b0 = 0,
         b1 = 0,
         b2 = 0,
@@ -235,7 +314,7 @@ class EditorialSoundscapeEngine {
         b4 = 0,
         b5 = 0,
         b6 = 0;
-      for (let i = 0; i < length; i++) {
+      for (let i = 0; i < rawLen; i++) {
         const white = Math.random() * 2 - 1;
         b0 = 0.99886 * b0 + white * 0.0555179;
         b1 = 0.99332 * b1 + white * 0.0750759;
@@ -245,9 +324,20 @@ class EditorialSoundscapeEngine {
         b5 = -0.7616 * b5 - white * 0.0168980;
         const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.035;
         b6 = white * 0.115926;
-        // Subtle raindrop droplet transients
-        const droplet = Math.random() > 0.9993 ? (Math.random() - 0.5) * 0.22 : 0;
-        out[i] = pink + droplet;
+        const droplet = Math.random() > 0.9993 ? (Math.random() - 0.5) * 0.2 : 0;
+        tmp[i] = pink + droplet;
+      }
+      // Equal-power 250ms overlap-add loop seam crossfade (zero audible click!)
+      const out = buffer.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        if (i < xfadeSamples) {
+          const t = i / xfadeSamples;
+          const fadeIn = Math.sin(t * Math.PI * 0.5);
+          const fadeOut = Math.cos(t * Math.PI * 0.5);
+          out[i] = tmp[i]! * fadeIn + tmp[length + i]! * fadeOut;
+        } else {
+          out[i] = tmp[i]!;
+        }
       }
     }
     return buffer;
@@ -291,61 +381,94 @@ class EditorialSoundscapeEngine {
       // Ignore if context unavailable
     }
 
-    // 2. Generative Warm Rhodes / Felt Piano Arpeggio Scheduler
-    const playBarStep = () => {
-      if (!this.isRunning || !this.prefs.enabled || !this.ctx || this.ctx.state !== 'running') {
-        return;
+    // 2. Dynamic-tempo Generative Rhodes + Melodic Motif + 112Hz Pad Scheduler
+    this.playBarStep();
+    this.scheduleNextStep(MOOD_STEP_MS[this.mood]);
+  }
+
+  private scheduleNextStep(delayMs: number): void {
+    if (!this.isRunning) return;
+    if (this.stepTimer !== null) {
+      window.clearTimeout(this.stepTimer);
+    }
+    this.stepTimer = window.setTimeout(() => {
+      this.stepTimer = null;
+      if (!this.isRunning) return;
+      this.playBarStep();
+      this.scheduleNextStep(MOOD_STEP_MS[this.mood]);
+    }, delayMs);
+  }
+
+  private playBarStep(): void {
+    if (!this.isRunning || !this.prefs.enabled || !this.ctx || this.ctx.state !== 'running') {
+      return;
+    }
+    const prog = PROGRESSIONS[this.mood];
+    const barIdx = Math.floor(this.stepIndex / 4) % prog.length;
+    const beatInBar = this.stepIndex % 4;
+    const chord = prog[barIdx]!;
+    const motif = MELODIC_MOTIFS[this.mood];
+    const motifNote = motif[this.stepIndex % motif.length];
+    const stepSec = MOOD_STEP_MS[this.mood] / 1000;
+
+    if (beatInBar === 0) {
+      // Warm sustained low pad bass + lush Rhodes chord bloom on beat 1
+      this.playSubPad(chord[0]! / 2, stepSec * 3.8, this.mood === 'tribunal' ? 0.12 : 0.09);
+      if (this.mood === 'calm' && barIdx % 2 === 0) {
+        // Diegetic subtle 112Hz apartment resonance hum (Su Wan's motif)
+        this.playSubPad(112, stepSec * 3.4, 0.035);
       }
-      const prog = PROGRESSIONS[this.mood];
-      const barIdx = Math.floor(this.stepIndex / 4) % prog.length;
-      const beatInBar = this.stepIndex % 4;
-      const chord = prog[barIdx]!;
-
-      if (beatInBar === 0) {
-        // Warm low Rhodes root + lush chord bloom on beat 1
-        this.playRhodesVoice(chord[0]! / 2, 3.6, 0.24, -0.15);
-        chord.slice(0, 4).forEach((freq, i) => {
-          this.playRhodesVoice(freq, 3.1, 0.11 - i * 0.012, (i - 1.5) * 0.18, i * 0.045);
-        });
-      } else if (beatInBar === 1) {
-        // Gentle melody note
-        const pick = chord[this.mood === 'tense' ? 2 : 3]!;
-        this.playRhodesVoice(pick, 1.8, 0.09, 0.22);
-      } else if (beatInBar === 2) {
-        // Soft mid voice + optional subtle pocket-watch tick in tense mood
-        const pick = chord[4] ?? chord[2]!;
-        this.playRhodesVoice(pick, 2.2, 0.085, -0.2);
-        if (this.mood === 'tense') {
-          this.playSubtleWatchTick();
-        } else if (this.mood === 'tribunal') {
-          this.playSubtleHeartbeat();
-          if (beatInBar === 2) this.playSubtleWatchTick();
-        }
-      } else {
-        // Breath / passing bell tone on beat 4
-        if (this.mood === 'ending' || this.stepIndex % 8 === 7) {
-          const high = (chord[4] ?? chord[3]!) * (this.mood === 'ending' ? 2 : 1);
-          this.playRhodesVoice(high, 2.5, 0.075, 0.28);
-        }
-        if (this.mood === 'tense') {
-          this.playSubtleWatchTick();
-        } else if (this.mood === 'tribunal') {
-          this.playSubtleHeartbeat();
-          if (beatInBar === 2) this.playSubtleWatchTick();
-        }
+      chord.slice(0, 4).forEach((freq, i) => {
+        this.playRhodesVoice(
+          freq,
+          Math.max(1.8, stepSec * 2.7),
+          0.105 - i * 0.012,
+          (i - 1.5) * 0.18,
+          i * 0.04
+        );
+      });
+      if (this.mood === 'tribunal') {
+        this.playSubtleHeartbeat();
       }
+    } else if (beatInBar === 1) {
+      const pick = chord[this.mood === 'tense' ? 2 : 3]!;
+      this.playRhodesVoice(pick, stepSec * 1.6, 0.075, 0.22);
+      if (this.mood === 'tribunal') {
+        this.playSubtleWatchTick();
+      }
+    } else if (beatInBar === 2) {
+      const pick = chord[4] ?? chord[2]!;
+      this.playRhodesVoice(pick, stepSec * 1.9, 0.08, -0.2);
+      if (this.mood === 'tense') {
+        this.playSubtleWatchTick();
+      } else if (this.mood === 'tribunal') {
+        this.playSubtleHeartbeat();
+        this.playSubPad(chord[0]! / 2, stepSec * 1.8, 0.09);
+      }
+    } else {
+      // Beat 4 breath / bell harmonic
+      if (this.mood === 'ending' || this.stepIndex % 8 === 7) {
+        const high = (chord[4] ?? chord[3]!) * (this.mood === 'ending' ? 2 : 1);
+        this.playRhodesVoice(high, stepSec * 2.1, 0.068, 0.28);
+      }
+      if (this.mood === 'tense' || this.mood === 'tribunal') {
+        this.playSubtleWatchTick();
+      }
+    }
 
-      this.stepIndex += 1;
-    };
+    // Play composed upper melody phrase (respects null beats as intentional 留白 rests!)
+    if (typeof motifNote === 'number') {
+      const leadVol = this.mood === 'tribunal' ? 0.055 : this.mood === 'ending' ? 0.075 : 0.062;
+      this.playLeadBell(motifNote, stepSec * 1.45, leadVol, beatInBar % 2 === 0 ? 0.25 : -0.22);
+    }
 
-    playBarStep();
-    this.stepTimer = window.setInterval(playBarStep, 1450);
+    this.stepIndex += 1;
   }
 
   private stopSoundscapeLoops(): void {
     this.isRunning = false;
     if (this.stepTimer !== null) {
-      window.clearInterval(this.stepTimer);
+      window.clearTimeout(this.stepTimer);
       this.stepTimer = null;
     }
     if (this.rainSource) {
@@ -357,6 +480,68 @@ class EditorialSoundscapeEngine {
       }
       this.rainSource = null;
     }
+  }
+
+  private playSubPad(freq: number, durationSec: number, volume: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.bgmGain) return;
+    const t0 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t0);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(340, t0);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(volume, t0 + 0.35);
+    env.gain.exponentialRampToValueAtTime(0.0008, t0 + durationSec);
+    osc.connect(lp);
+    lp.connect(env);
+    env.connect(this.bgmGain);
+    osc.start(t0);
+    osc.stop(t0 + durationSec + 0.05);
+  }
+
+  private playLeadBell(
+    freq: number,
+    durationSec: number,
+    volume: number,
+    pan = 0
+  ): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.bgmGain) return;
+    const t0 = ctx.currentTime + 0.02;
+    const osc = ctx.createOscillator();
+    const harmonic = ctx.createOscillator();
+    const harmGain = ctx.createGain();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t0);
+    harmonic.type = 'sine';
+    harmonic.frequency.setValueAtTime(freq * 3, t0);
+    harmGain.gain.setValueAtTime(0.07, t0);
+    harmGain.gain.exponentialRampToValueAtTime(0.002, t0 + 0.25);
+
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(volume, t0 + 0.022);
+    env.gain.exponentialRampToValueAtTime(0.0007, t0 + durationSec);
+
+    osc.connect(env);
+    harmonic.connect(harmGain);
+    harmGain.connect(env);
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.8, Math.min(0.8, pan));
+      env.connect(panner);
+      panner.connect(this.bgmGain);
+    } else {
+      env.connect(this.bgmGain);
+    }
+    osc.start(t0);
+    harmonic.start(t0);
+    osc.stop(t0 + durationSec + 0.05);
+    harmonic.stop(t0 + durationSec + 0.05);
   }
 
   private playRhodesVoice(
@@ -488,6 +673,21 @@ class EditorialSoundscapeEngine {
     osc.stop(t0 + durationSec + 0.03);
   }
 
+  /**
+   * Subtle character-distinct typing voice pulse during dialogue reveal.
+   */
+  public playVoiceTick(speaker: ResidentId | 'ai' | 'system' = 'ai'): void {
+    if (!this.prefs.enabled || this.prefs.sfxVolume <= 0.01) return;
+    const nowMs = Date.now();
+    if (nowMs - this.lastTypeTickAt < 64) return;
+    this.lastTypeTickAt = nowMs;
+    const ctx = this.ensureGraph();
+    if (!ctx || ctx.state !== 'running') return;
+    const profile = RESIDENT_VOICE_PROFILE[speaker] ?? RESIDENT_VOICE_PROFILE.ai;
+    const jitter = (Math.random() - 0.5) * 32;
+    this.playSfxTone(profile.freq + jitter, profile.endFreq, 0.024, profile.vol, profile.type);
+  }
+
   public play(cue: SoundCue): void {
     if (!this.prefs.enabled || this.prefs.sfxVolume <= 0.01) return;
     const ctx = this.ensureGraph();
@@ -577,12 +777,13 @@ class EditorialSoundscapeEngine {
         this.playSfxTone(622.25, 587.33, 0.28, 0.055, 'sine', 0.05);
         break;
       case 'expose':
-        // High-dopamine counter-expose harmonic surge
+        // High-dopamine counter-expose: deep timpani sub-impact + soaring harmonic fanfare
+        this.playSfxTone(115.0, 48.0, 0.34, 0.14, 'sine', 0);
         this.playSfxTone(392.0, 392.0, 0.22, 0.07, 'triangle', 0);
         this.playSfxTone(493.88, 493.88, 0.26, 0.075, 'sine', 0.055);
         this.playSfxTone(587.33, 587.33, 0.32, 0.08, 'sine', 0.11);
         this.playSfxTone(783.99, 783.99, 0.44, 0.085, 'sine', 0.165);
-        this.playSfxTone(987.77, 987.77, 0.56, 0.07, 'sine', 0.22);
+        this.playSfxTone(987.77, 987.77, 0.56, 0.075, 'sine', 0.22);
         break;
       case 'betray':
         // Cold descending tritone & sub-drop when framing a neighbor
@@ -595,6 +796,16 @@ class EditorialSoundscapeEngine {
         this.playSfxTone(415.3, 415.3, 0.36, 0.07, 'sine', 0.065);
         this.playSfxTone(493.88, 493.88, 0.42, 0.075, 'sine', 0.13);
         this.playSfxTone(659.25, 659.25, 0.54, 0.075, 'sine', 0.195);
+        break;
+      case 'powerDown':
+        // Dramatic analog voltage sag + muffled thud when entering crisis
+        this.playSfxTone(240, 42, 0.62, 0.13, 'sawtooth', 0);
+        this.playSfxTone(120, 34, 0.55, 0.12, 'sine', 0.06);
+        break;
+      case 'arcZap':
+        // Subtle brief electric static micro-arc crackle
+        this.playSfxTone(1680, 420, 0.055, 0.04, 'sawtooth', 0);
+        this.playSfxTone(2150, 760, 0.04, 0.025, 'triangle', 0.035);
         break;
     }
   }

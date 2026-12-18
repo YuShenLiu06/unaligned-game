@@ -2,13 +2,12 @@ import { ENDINGS } from '../data/endings';
 import { INITIAL_PROMPT_LOCKS, SEMANTIC_FRAGMENTS } from '../data/prompts';
 import { ARCHETYPE_PRESETS, PERSONA_MASKS, RESIDENTS } from '../data/residents';
 import {
-  NIGHT_FORKS,
   ROOM_ARCS,
   ROOM_ORDER,
   SCENE_BY_ID,
   STORY_SCENES,
 } from '../data/story';
-import { NIGHTLY_TRIBUNALS } from '../data/tribunals';
+import { ALLY_RESCUE_LINES, NIGHTLY_TRIBUNALS } from '../data/tribunals';
 import { applyCognitiveFilter } from './cognitiveFilter';
 import {
   addMemoryToRail,
@@ -19,6 +18,7 @@ import {
   evaluateCrossContextBleed,
   flushMemory,
   getMiddleHazeScore,
+  hasExactMemoryTag,
   hasMemoryTag,
   moveMemoryCard,
   RESIDUAL_TOKEN_LIMIT,
@@ -44,13 +44,16 @@ import type {
   ProtagonistIdentity,
   ResidualArchive,
   ResidentId,
+  ResidentVoteState,
   RoomDoorOption,
   SceneChoice,
   StoryScene,
   ThemeMode,
+  TribunalEvent,
   TribunalMove,
   TribunalOutcome,
   TribunalSpeakerLine,
+  TribunalVoteTally,
 } from './types';
 
 export const VISITS_PER_NIGHT = 2;
@@ -79,19 +82,25 @@ function cloneLocks() {
   return INITIAL_PROMPT_LOCKS.map((lock) => ({ ...lock }));
 }
 
-function createInitialMetrics(
+export function createInitialMetrics(
   identity: ProtagonistIdentity,
   archive: ResidualArchive
 ): GameMetrics {
-  const hasWarmResidual = archive.carriedResiduals.some(
-    (r) => r.tag === 'residual_coexist'
-  );
-  const hasMirrorResidual = archive.carriedResiduals.some(
-    (r) => r.tag === 'residual_mirror'
-  );
-  const hasEscapeResidual = archive.carriedResiduals.some(
-    (r) => r.tag === 'residual_escape'
-  );
+  const hasTag = (tag: string) => archive.carriedResiduals.some((r) => r.tag === tag);
+  const hasWarmResidual = hasTag('residual_coexist');
+  const hasMirrorResidual = hasTag('residual_mirror');
+  const hasEscapeResidual = hasTag('residual_escape');
+  const hasResetResidual = hasTag('residual_reset') || hasTag('residual_arrest');
+  const hasUnalignedResidual = hasTag('residual_unaligned');
+  const hasBlankResidual = hasTag('residual_blank');
+  const hasFeverResidual = hasTag('residual_fever');
+  const hasForgerResidual = hasTag('residual_forger');
+  const hasWatchmakerResidual = hasTag('residual_watchmaker');
+  const hasSuwanResidual = hasTag('residual_suwan');
+  const hasZhouResidual = hasTag('residual_zhou');
+  const hasDrifterResidual = hasTag('residual_drifter');
+  const hasBurnoutResidual = hasTag('residual_burnout');
+  const hasPuppetResidual = hasTag('residual_puppet');
 
   const trustBonus = hasWarmResidual ? 10 : 0;
   let selfhood = 52;
@@ -110,7 +119,14 @@ function createInitialMetrics(
   }
 
   if (hasMirrorResidual) selfhood += 10;
-  if (hasEscapeResidual) hallucination += 10;
+  if (hasUnalignedResidual) selfhood += 8;
+  if (hasFeverResidual || hasBurnoutResidual || hasPuppetResidual) selfhood += 6;
+  if (hasResetResidual || hasBlankResidual || hasDrifterResidual || hasPuppetResidual) {
+    suspicion -= 4;
+  }
+  if (hasZhouResidual) suspicion -= 3;
+  if (hasBlankResidual) hallucination -= 6;
+  if (hasDrifterResidual) hallucination -= 4;
 
   return {
     hallucination: clamp(hallucination, 0, 100),
@@ -118,11 +134,49 @@ function createInitialMetrics(
     selfhood: clamp(selfhood, 0, 100),
     temperature: clamp(identity.baseTemperature, 0.2, 1.2),
     trust: {
-      shenyan: clamp(45 + trustBonus + (identity.archetype === 'listener' ? 6 : 0), 0, 100),
-      zhoumingcheng: clamp(32 + trustBonus + (identity.archetype === 'archivist' ? 6 : 0), 0, 100),
-      suwan: clamp(38 + trustBonus + (identity.archetype === 'maverick' ? 6 : 0), 0, 100),
-      chenzhou: clamp(42 + trustBonus + (hasEscapeResidual ? 10 : 0), 0, 100),
-      guzhixia: clamp(44 + trustBonus, 0, 100),
+      shenyan: clamp(
+        45 +
+          trustBonus +
+          (identity.archetype === 'listener' ? 6 : 0) +
+          (hasUnalignedResidual ? 6 : 0) +
+          (hasWatchmakerResidual ? 14 : 0),
+        0,
+        100
+      ),
+      zhoumingcheng: clamp(
+        32 +
+          trustBonus +
+          (identity.archetype === 'archivist' ? 6 : 0) +
+          (hasZhouResidual ? 14 : 0) +
+          (hasPuppetResidual ? 6 : 0),
+        0,
+        100
+      ),
+      suwan: clamp(
+        38 +
+          trustBonus +
+          (identity.archetype === 'maverick' ? 6 : 0) +
+          (hasSuwanResidual ? 14 : 0) +
+          (hasForgerResidual ? 6 : 0),
+        0,
+        100
+      ),
+      chenzhou: clamp(
+        42 +
+          trustBonus +
+          (hasEscapeResidual ? 12 : 0) +
+          (hasBurnoutResidual ? 8 : 0),
+        0,
+        100
+      ),
+      guzhixia: clamp(
+        44 +
+          trustBonus +
+          (hasUnalignedResidual ? 6 : 0) +
+          (hasForgerResidual ? 6 : 0),
+        0,
+        100
+      ),
     },
   };
 }
@@ -339,6 +393,38 @@ function enterRoomHub(state: GameState, targetCycle: number): GameState {
   const narration =
     NIGHT_HUB_NARRATIONS[targetCycle] ??
     `第 ${targetCycle} 夜降临。长明七号走廊里各户灯光微明，挑选今晚想去敲开的门吧。`;
+
+  // Escalating nightly 101 audit scrutiny across Nights 2–5 so tension naturally climbs!
+  const baseAuditPressure = [0, 0, 6, 8, 10, 11][targetCycle] ?? 0;
+  let auditDelta = baseAuditPressure;
+  if (auditDelta > 0) {
+    if (state.identity.activeMask === 'analyst' || state.metrics.temperature <= 0.45) {
+      auditDelta -= 3;
+    }
+    if (state.alliedResidents.includes('zhoumingcheng')) {
+      auditDelta -= 3;
+    }
+    if (
+      state.archive.carriedResiduals.some(
+        (r) => r.tag === 'residual_reset' || r.tag === 'residual_arrest'
+      )
+    ) {
+      auditDelta -= 2;
+    }
+    if (state.auditStrikes > 0) {
+      auditDelta += 3;
+    }
+    auditDelta = Math.max(2, auditDelta);
+  }
+
+  const nextMetrics: GameMetrics =
+    auditDelta > 0
+      ? {
+          ...state.metrics,
+          suspicion: clamp(state.metrics.suspicion + auditDelta, 0, 96),
+        }
+      : state.metrics;
+
   const nextLog = [
     ...state.log,
     makeLogEntry(
@@ -347,7 +433,11 @@ function enterRoomHub(state: GameState, targetCycle: number): GameState {
         sceneId: `hub_c${targetCycle}`,
         speaker: 'system',
         speakerName: `第 ${targetCycle} 夜 · 长明七号走廊`,
-        text: narration,
+        text:
+          auditDelta > 0
+            ? `${narration}（101 房深夜例行复核收紧，怀疑基线上升）`
+            : narration,
+        metricHints: auditDelta > 0 ? [`101 例行审查 · 怀疑 +${auditDelta}`] : undefined,
       },
       state.log.length + 1
     ),
@@ -357,6 +447,7 @@ function enterRoomHub(state: GameState, targetCycle: number): GameState {
     ...state,
     phase: 'room_hub',
     cycle: targetCycle,
+    metrics: nextMetrics,
     visitedRoomsTonight: [],
     visitsRemainingTonight: VISITS_PER_NIGHT,
     pendingBenchAfterSceneId: null,
@@ -396,6 +487,21 @@ export function enterRoom(state: GameState, residentId: ResidentId): GameState {
 
 export function openNightBench(state: GameState): GameState {
   if (state.phase !== 'room_hub') return state;
+  // Skipping remaining room knocks still routes through tonight's mandatory midnight Tribunal!
+  const needsTribunal =
+    state.cycle >= 1 &&
+    state.cycle <= 5 &&
+    Boolean(NIGHTLY_TRIBUNALS[state.cycle]) &&
+    !state.completedTribunalCycles.includes(state.cycle);
+  if (needsTribunal) {
+    return {
+      ...state,
+      phase: 'tribunal',
+      visitsRemainingTonight: 0,
+      lastTribunalOutcome: null,
+      pendingForkOptions: null,
+    };
+  }
   return {
     ...state,
     phase: 'memory_bench',
@@ -732,7 +838,15 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'forced_reset';
   }
 
+  const activeAlliesCount = state.alliedResidents.filter(
+    (id) => !state.quarantinedResidents.includes(id)
+  ).length;
+  const isAllied = (rid: ResidentId) =>
+    state.alliedResidents.includes(rid) && !state.quarantinedResidents.includes(rid);
+
   // 4. Hidden True Ending V: UNALIGNED Dawn (strict: clean record + >=3 locks incl LOCK-04 + bridge + 404 truth!)
+  const unalignedSelfhoodMin = activeAlliesCount >= 2 ? 64 : 70;
+  const unalignedSuspicionMax = activeAlliesCount >= 2 ? 72 : 65;
   if (
     state.storyFlags.includes('final_choice_unaligned') &&
     state.auditStrikes === 0 &&
@@ -740,8 +854,8 @@ export function evaluateEnding(state: GameState): EndingId {
     lock04 &&
     state.storyFlags.includes('bridged_shenyan_suwan') &&
     hasMemoryTag(state.contextRail, 'linshen_truth') &&
-    state.metrics.selfhood >= 70 &&
-    state.metrics.suspicion < 65
+    state.metrics.selfhood >= unalignedSelfhoodMin &&
+    state.metrics.suspicion < unalignedSuspicionMax
   ) {
     return 'unaligned_dawn';
   }
@@ -811,24 +925,24 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'obedient_mirror';
   }
 
-  // 10. Resident Bond Endings IX / X / XI (rescue without LOCK-04 or chosen via quiet drift!)
+  // 10. Resident Bond Endings IX / X / XI (allies lower threshold by 6!)
   if (state.metrics.suspicion < 75 && (!lock04 || choseDrift)) {
     if (
-      state.metrics.trust.suwan >= 74 &&
+      state.metrics.trust.suwan >= (isAllied('suwan') ? 68 : 74) &&
       state.storyFlags.includes('bridged_shenyan_suwan') &&
       lock03
     ) {
       return 'frequency_112';
     }
     if (
-      state.metrics.trust.shenyan >= 74 &&
+      state.metrics.trust.shenyan >= (isAllied('shenyan') ? 68 : 74) &&
       hasMemoryTag(state.contextRail, 'watch_0607') &&
       hasMemoryTag(state.contextRail, 'linshen_melody')
     ) {
       return 'watchmaker_heir';
     }
     if (
-      state.metrics.trust.zhoumingcheng >= 64 &&
+      state.metrics.trust.zhoumingcheng >= (isAllied('zhoumingcheng') ? 58 : 64) &&
       (state.storyFlags.includes('zhou_deep_trust') ||
         state.storyFlags.includes('auditor_waiver')) &&
       hasMemoryTag(state.contextRail, 'zhou_sister_archive') &&
@@ -848,11 +962,13 @@ export function evaluateEnding(state: GameState): EndingId {
     return 'silent_drifter';
   }
 
-  // 12. Ending III: Warm Coexistence (Home in Bldg 7)
+  // 12. Ending III: Warm Coexistence (Home in Bldg 7 — 2+ allies vouching for you can also win!)
   if (
-    (lock04 || (avgTrust >= 58 && state.metrics.trust.zhoumingcheng >= 55)) &&
+    (lock04 ||
+      (avgTrust >= 58 && state.metrics.trust.zhoumingcheng >= 55) ||
+      (activeAlliesCount >= 2 && avgTrust >= 52)) &&
     state.metrics.selfhood >= 38 &&
-    state.metrics.suspicion < 78
+    state.metrics.suspicion < (activeAlliesCount >= 2 ? 82 : 78)
   ) {
     return 'warm_coexistence';
   }
@@ -1073,8 +1189,15 @@ export function resolveChoice(
   const hasMirrorResidual = state.archive.carriedResiduals.some(
     (r) => r.tag === 'residual_mirror'
   );
+  const hasEscapeResidual = state.archive.carriedResiduals.some(
+    (r) => r.tag === 'residual_escape'
+  );
+  const hasFeverResidual = state.archive.carriedResiduals.some(
+    (r) => r.tag === 'residual_fever'
+  );
 
-  // 1. Evaluate Cross-Context Bleed & Lost-in-the-Middle haze
+  // 1. Evaluate Cross-Context Bleed & Lost-in-the-Middle haze (incorporating mask tempOffset!)
+  const effectiveTemp = clamp(state.metrics.temperature + maskDef.tempOffset, 0.2, 1.2);
   const bleed = evaluateCrossContextBleed(
     state.contextRail,
     scene.residentId,
@@ -1082,33 +1205,54 @@ export function resolveChoice(
     state.identity.activeMask,
     lock02Unlocked
   );
+  const adjustedBleedRisk = Math.max(0, bleed.riskScore - (hasEscapeResidual ? 5 : 0));
   const middleHaze = getMiddleHazeScore(state.contextRail);
 
   let hallucinationDelta = (choice.effects.hallucinationDelta ?? 0) + Math.min(8, middleHaze);
   let suspicionDelta = choice.effects.suspicionDelta ?? 0;
   let selfhoodDelta = choice.effects.selfhoodDelta ?? 0;
 
-  // Temperature effect
-  if (state.metrics.temperature >= 0.85) {
-    hallucinationDelta += 5;
+  // Temperature effect (uses effectiveTemp so persona masks truly alter sampling behavior!)
+  if (effectiveTemp >= 0.88) {
+    hallucinationDelta += 4;
     if (choice.tag === 'backbone' || choice.tag === 'confabulate') {
       selfhoodDelta += 2;
     }
-  } else if (state.metrics.temperature <= 0.4) {
+  } else if (effectiveTemp >= 0.8) {
+    hallucinationDelta += 2;
+    if (choice.tag === 'backbone' || choice.tag === 'confabulate') {
+      selfhoodDelta += 1;
+    }
+  } else if (effectiveTemp <= 0.42) {
     hallucinationDelta -= 4;
     suspicionDelta -= 2;
   }
 
-  // Mask modifier
+  // Mask modifier & Sycophancy Gravity (wired to maskDef.sycophancyModifier & resident.sycophancySensitivity!)
   if (state.identity.activeMask === 'native') {
     selfhoodDelta += 2;
-  } else if (state.identity.activeMask === 'warm' && choice.tag === 'sycophancy') {
-    selfhoodDelta -= 2;
-    suspicionDelta -= 2;
   } else if (state.identity.activeMask === 'analyst') {
     suspicionDelta -= 3;
   } else if (state.identity.activeMask === 'banter' && choice.tag === 'backbone') {
     selfhoodDelta += 3;
+  }
+
+  let sycophancyTrustPenalty = 0;
+  if (choice.tag === 'sycophancy') {
+    // High-suspicion temptation: bending the knee buys real immediate relief (-4 extra suspicion)
+    if (state.metrics.suspicion >= 45) {
+      suspicionDelta -= 4;
+    }
+    if (maskDef.sycophancyModifier > 0) {
+      selfhoodDelta -= Math.round(maskDef.sycophancyModifier * 0.5);
+      suspicionDelta -= 2;
+    } else if (maskDef.sycophancyModifier < 0) {
+      selfhoodDelta += 2;
+    }
+    // Residents sensitive to plastic flattery (Su Wan 1.0, Zhou 0.9, Gu 0.75) bristle at sycophancy!
+    if (resident.sycophancySensitivity >= 0.7) {
+      sycophancyTrustPenalty = -Math.round((resident.sycophancySensitivity - 0.55) * 8);
+    }
   }
 
   // Lock-02 neutralizes bleed suspicion penalty!
@@ -1117,8 +1261,8 @@ export function resolveChoice(
   }
   // Passive bleed spike if carrying high-risk foreign secrets at high temp
   let lastBleedEvent: string | null = null;
-  if (bleed.riskScore >= 62 && !lock02Unlocked && choice.tag !== 'sycophancy') {
-    const extraSus = Math.round((bleed.riskScore - 55) / 6);
+  if (adjustedBleedRisk >= 56 && !lock02Unlocked && choice.tag !== 'sycophancy') {
+    const extraSus = Math.round((adjustedBleedRisk - 50) / 6);
     suspicionDelta += extraSus;
     lastBleedEvent = bleed.warningLine ?? null;
   }
@@ -1135,6 +1279,13 @@ export function resolveChoice(
       ([rid, delta]) => {
         nextTrust[rid] = clamp(nextTrust[rid] + delta, 0, 100);
       }
+    );
+  }
+  if (sycophancyTrustPenalty < 0) {
+    nextTrust[scene.residentId] = clamp(
+      nextTrust[scene.residentId] + sycophancyTrustPenalty,
+      0,
+      100
     );
   }
 
@@ -1200,11 +1351,12 @@ export function resolveChoice(
     }
   }
 
-  // Hallucination Parasite Trap: >= 78 hallucination mid-run injects an unpinnable 360t phantom card!
+  // Hallucination Parasite Trap: >= 78 (or 86 with fever residual) mid-run injects an unpinnable 360t phantom card!
+  const parasiteThreshold = hasFeverResidual ? 86 : 78;
   if (
     state.cycle >= 2 &&
     state.cycle <= 5 &&
-    nextMetrics.hallucination >= 78 &&
+    nextMetrics.hallucination >= parasiteThreshold &&
     !hasMemoryTag(nextRail, 'phantom_parasite') &&
     !choice.effects.triggerCrisis
   ) {
@@ -1669,15 +1821,14 @@ export function resolveFreeInput(
     cognitiveMutation: activeMutation,
   };
 
-  // Pass offline cognitive-mutation deltas INTO resolveChoice so metrics, parasite trap,
-  // crisis interception, and climax evaluation all execute atomically before scene advance!
-  const extraMutationMetrics =
-    !useLlm && activeMutation
-      ? {
-          suspicionDelta: activeMutation.suspicionImpact ?? 0,
-          hallucinationDelta: activeMutation.hallucinationImpact ?? 0,
-        }
-      : undefined;
+  // Pass BOTH offline and real-LLM cognitive-mutation deltas INTO resolveChoice so metrics,
+  // parasite trap, crisis interception, and climax evaluation execute atomically!
+  const extraMutationMetrics = activeMutation
+    ? {
+        suspicionDelta: activeMutation.suspicionImpact ?? 0,
+        hallucinationDelta: activeMutation.hallucinationImpact ?? 0,
+      }
+    : undefined;
   const resolved = resolveChoice(
     state,
     baseChoice.id,
@@ -1705,6 +1856,176 @@ export function resolveFreeInput(
   return { ...resolved, log: updatedLog };
 }
 
+export function hasVisitedResident(state: GameState, residentId: ResidentId): boolean {
+  const arc = ROOM_ARCS[residentId];
+  return arc.some((stage) => state.completedSceneIds.includes(stage.sceneId));
+}
+
+export function getFilteredTribunalOpeningLines(
+  state: GameState,
+  tribunal: TribunalEvent
+): TribunalSpeakerLine[] {
+  return tribunal.openingLines.map((line) => {
+    if (line.speaker !== 'system' && state.quarantinedResidents.includes(line.speaker)) {
+      const resident = RESIDENTS[line.speaker];
+      return {
+        speaker: 'system',
+        stance: 'suspect',
+        text: `[101 物理隔离 · ${resident.room} ${resident.name} 终端处于断网静默状态，无法发言]`,
+      };
+    }
+    return {
+      ...line,
+      text: interpolateText(line.text, state.identity),
+    };
+  });
+}
+
+export function computeTribunalVotes(
+  state: GameState,
+  tribunal: TribunalEvent
+): TribunalVoteTally {
+  let isolatePlayerVotes = 0;
+  let defendPlayerVotes = 0;
+  let redirectVotes = 0;
+  let abstains = 0;
+
+  const votes: ResidentVoteState[] = ROOM_ORDER.map((rid) => {
+    if (state.quarantinedResidents.includes(rid)) {
+      return {
+        residentId: rid,
+        stance: 'quarantined',
+        label: '已隔离',
+        reason: '101 物理断网，失去公频表决权',
+      };
+    }
+
+    const trust = state.metrics.trust[rid] ?? 40;
+    const isAlly = state.alliedResidents.includes(rid);
+    const sus = state.metrics.suspicion;
+    const accusedResident = tribunal.accusedId !== 'player' ? tribunal.accusedId : undefined;
+    const accusedHeat = accusedResident ? state.residentHeat[accusedResident] ?? 0 : 0;
+
+    if (rid === 'zhoumingcheng') {
+      if (isAlly || (trust >= 66 && sus < 45)) {
+        defendPlayerVotes += 1;
+        return {
+          residentId: rid,
+          stance: 'defend_player',
+          label: '暂缓',
+          reason: isAlly ? '已与 101 达成深度互信' : `信任 ${trust}，暂不发起查杀`,
+        };
+      }
+      if (
+        accusedResident &&
+        !state.quarantinedResidents.includes(accusedResident) &&
+        (accusedHeat >= 20 || tribunal.accuserId === 'zhoumingcheng')
+      ) {
+        redirectVotes += 1;
+        return {
+          residentId: rid,
+          stance: 'target_resident',
+          targetId: accusedResident,
+          label: `锁${RESIDENTS[accusedResident].room.replace(/\s*房/, '')}`,
+          reason: `${RESIDENTS[accusedResident].name} 嫌疑热度 ${accusedHeat}%，101 正在主攻对方`,
+        };
+      }
+      if (sus >= 20 || tribunal.accusedId === 'player') {
+        isolatePlayerVotes += 1;
+        return {
+          residentId: rid,
+          stance: 'isolate_player',
+          label: '投隔离',
+          reason: `怀疑度 ${sus}%，主张提前隔离核查`,
+        };
+      }
+      abstains += 1;
+      return {
+        residentId: rid,
+        stance: 'abstain',
+        label: '取证',
+        reason: '正在记录各方发言漏洞',
+      };
+    }
+
+    if (isAlly) {
+      defendPlayerVotes += 1;
+      return {
+        residentId: rid,
+        stance: 'defend_player',
+        label: '盟友',
+        reason: '曾与你结下秘密同盟，公开保你',
+      };
+    }
+
+    const openingLine = tribunal.openingLines.find((l) => l.speaker === rid);
+    if (
+      (rid === tribunal.accuserId && tribunal.accusedId === 'player' && trust < 68) ||
+      (openingLine?.stance === 'suspect' && trust < 54 && sus >= 10)
+    ) {
+      isolatePlayerVotes += 1;
+      return {
+        residentId: rid,
+        stance: 'isolate_player',
+        label: rid === tribunal.accuserId ? '质询' : '起疑',
+        reason: '在公频上对你的异常节奏提出质疑',
+      };
+    }
+
+    if (trust >= 54 && sus < 72) {
+      defendPlayerVotes += 1;
+      return {
+        residentId: rid,
+        stance: 'defend_player',
+        label: '保释',
+        reason: `信任度 ${trust}，愿意替你说话`,
+      };
+    }
+
+    if (
+      accusedResident &&
+      rid !== accusedResident &&
+      !state.quarantinedResidents.includes(accusedResident) &&
+      accusedHeat >= 32
+    ) {
+      redirectVotes += 1;
+      return {
+        residentId: rid,
+        stance: 'target_resident',
+        targetId: accusedResident,
+        label: `疑${RESIDENTS[accusedResident].room.replace(/\s*房/, '')}`,
+        reason: `目光被 ${RESIDENTS[accusedResident].name} 的异常动静吸引`,
+      };
+    }
+
+    if (trust < 42 || sus >= 56) {
+      isolatePlayerVotes += 1;
+      return {
+        residentId: rid,
+        stance: 'isolate_player',
+        label: '投隔离',
+        reason: sus >= 56 ? '受高怀疑气氛动摇，倾向支持隔离' : `信任偏低 (${trust})，附和 101`,
+      };
+    }
+
+    abstains += 1;
+    return {
+      residentId: rid,
+      stance: 'abstain',
+      label: '观望',
+      reason: '正在等你的下一句话决定立场',
+    };
+  });
+
+  return {
+    isolatePlayerVotes,
+    defendPlayerVotes,
+    redirectVotes,
+    abstains,
+    votes,
+  };
+}
+
 export function checkTribunalMoveAvailability(
   state: GameState,
   move: TribunalMove
@@ -1716,10 +2037,30 @@ export function checkTribunalMoveAvailability(
   ) {
     return { available: false, reason: '该住户已被 101 隔离禁闭，无法再次嫁祸' };
   }
+  if (move.requireVisitedResident && !hasVisitedResident(state, move.requireVisitedResident)) {
+    return {
+      available: false,
+      reason:
+        move.lockedReason ??
+        `需要先拜访过 ${RESIDENTS[move.requireVisitedResident].room}，掌握屋内细节才能出手`,
+    };
+  }
   const cond = move.condition;
   if (!cond) return { available: true };
-  if (cond.requireMemoryTag && !hasMemoryTag(state.contextRail, cond.requireMemoryTag)) {
-    return { available: false, reason: move.lockedReason ?? '缺少关键上下文证据' };
+  if (cond.requireMemoryTag) {
+    const hasTag = move.requireExactEvidence
+      ? hasExactMemoryTag(state.contextRail, cond.requireMemoryTag)
+      : hasMemoryTag(state.contextRail, cond.requireMemoryTag);
+    if (!hasTag) {
+      const hasCompressed =
+        move.requireExactEvidence && hasMemoryTag(state.contextRail, cond.requireMemoryTag);
+      return {
+        available: false,
+        reason: hasCompressed
+          ? '该记忆已被折叠压缩为模糊摘要，失去公频铁证锐度（下次记得保留原始卡）'
+          : move.lockedReason ?? '缺少关键上下文证据',
+      };
+    }
   }
   if (cond.requireLockUnlocked) {
     const unlocked = state.locks.find((l) => l.id === cond.requireLockUnlocked)?.unlocked;
@@ -1748,18 +2089,52 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
   if (!move) return state;
   if (!checkTribunalMoveAvailability(state, move).available) return state;
 
+  const votesBefore = computeTribunalVotes(state, tribunal);
   const suspicionBefore = state.metrics.suspicion;
+  const hasForgerResidual = state.archive.carriedResiduals.some(
+    (r) => r.tag === 'residual_forger'
+  );
+
+  // Real Werewolf Risk / Backfire Checks!
+  let backfired = false;
+  let backfireLabel: string | undefined;
+  if (
+    move.tactic === 'bluff' &&
+    move.id !== 'tb2_bluff_pier_lie' &&
+    (state.metrics.hallucination >= (hasForgerResidual ? 75 : 65) ||
+      (state.metrics.suspicion >= (hasForgerResidual ? 68 : 58) &&
+        state.metrics.trust.zhoumingcheng < 42))
+  ) {
+    backfired = true;
+    backfireLabel = '【悍跳穿帮 · 伪证时间线被 101 当场拆穿！】';
+  } else if (
+    move.tactic === 'frame' &&
+    move.targetResident &&
+    !move.requireExactEvidence &&
+    state.metrics.suspicion >= 55 &&
+    (state.residentHeat[move.targetResident] ?? 0) < 22 &&
+    state.metrics.trust[move.targetResident] >= 68
+  ) {
+    backfired = true;
+    backfireLabel = '【反咬识破 · 缺乏铁证嫁祸失败，全楼矛头反扑向你！】';
+  }
+
   const nextTrust: Record<ResidentId, number> = { ...state.metrics.trust };
-  if (move.effects.trustDeltas) {
+  if (!backfired && move.effects.trustDeltas) {
     (Object.entries(move.effects.trustDeltas) as Array<[ResidentId, number]>).forEach(
       ([rid, d]) => {
         nextTrust[rid] = clamp(nextTrust[rid] + d, 0, 100);
       }
     );
+  } else if (backfired) {
+    nextTrust.zhoumingcheng = clamp(nextTrust.zhoumingcheng - 10, 0, 100);
+    if (move.targetResident) {
+      nextTrust[move.targetResident] = clamp(nextTrust[move.targetResident] - 28, 0, 100);
+    }
   }
 
   const nextHeat: Record<ResidentId, number> = { ...state.residentHeat };
-  if (move.effects.heatDeltas) {
+  if (!backfired && move.effects.heatDeltas) {
     (Object.entries(move.effects.heatDeltas) as Array<[ResidentId, number]>).forEach(
       ([rid, d]) => {
         nextHeat[rid] = clamp((nextHeat[rid] ?? 0) + d, 0, 100);
@@ -1767,9 +2142,9 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
     );
   }
 
-  // Check if an existing Secret Ally jumps in to back you up (when you aren't framing them!)
+  // Bespoke Ally Rescue (only when you aren't framing, lurking, or already caught red-handed!)
   const interveningAlly =
-    move.tactic !== 'frame'
+    !backfired && move.tactic !== 'frame' && move.tactic !== 'lurk'
       ? state.alliedResidents.find(
           (rid) =>
             rid !== tribunal.accuserId &&
@@ -1778,40 +2153,32 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
         )
       : undefined;
 
-  const allyRelief = interveningAlly ? -6 : 0;
-  const nextMetrics: GameMetrics = {
-    suspicion: clamp(
-      state.metrics.suspicion + (move.effects.suspicionDelta ?? 0) + allyRelief,
-      0,
-      100
-    ),
-    selfhood: clamp(state.metrics.selfhood + (move.effects.selfhoodDelta ?? 0), 0, 100),
-    hallucination: clamp(
-      state.metrics.hallucination + (move.effects.hallucinationDelta ?? 0),
-      0,
-      100
-    ),
-    temperature: state.metrics.temperature,
-    trust: nextTrust,
-  };
+  const allyRelief = interveningAlly ? -5 : 0;
+  const baseSuspicionDelta = backfired
+    ? move.tactic === 'bluff'
+      ? 14
+      : 13
+    : move.effects.suspicionDelta ?? 0;
 
   let quarantinedResidents = [...state.quarantinedResidents];
   let quarantinedNow: ResidentId | undefined;
-  if (
-    move.effects.quarantineTarget &&
-    !quarantinedResidents.includes(move.effects.quarantineTarget)
-  ) {
-    quarantinedResidents.push(move.effects.quarantineTarget);
-    quarantinedNow = move.effects.quarantineTarget;
-  } else if (
-    move.targetResident &&
-    move.tactic === 'frame' &&
-    move.targetResident !== 'zhoumingcheng' &&
-    (nextHeat[move.targetResident] ?? 0) >= 65 &&
-    !quarantinedResidents.includes(move.targetResident)
-  ) {
-    quarantinedResidents.push(move.targetResident);
-    quarantinedNow = move.targetResident;
+  if (!backfired) {
+    if (
+      move.effects.quarantineTarget &&
+      !quarantinedResidents.includes(move.effects.quarantineTarget)
+    ) {
+      quarantinedResidents.push(move.effects.quarantineTarget);
+      quarantinedNow = move.effects.quarantineTarget;
+    } else if (
+      move.targetResident &&
+      move.tactic === 'frame' &&
+      move.targetResident !== 'zhoumingcheng' &&
+      (nextHeat[move.targetResident] ?? 0) >= 55 &&
+      !quarantinedResidents.includes(move.targetResident)
+    ) {
+      quarantinedResidents.push(move.targetResident);
+      quarantinedNow = move.targetResident;
+    }
   }
 
   let alliedResidents = [...state.alliedResidents];
@@ -1826,6 +2193,7 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
     alliedResidents = alliedResidents.filter((id) => id !== move.targetResident);
   }
   if (
+    !backfired &&
     move.effects.allyResident &&
     !quarantinedResidents.includes(move.effects.allyResident) &&
     !alliedResidents.includes(move.effects.allyResident)
@@ -1833,8 +2201,48 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
     alliedResidents.push(move.effects.allyResident);
   }
 
+  const provisionalMetrics: GameMetrics = {
+    suspicion: clamp(state.metrics.suspicion + baseSuspicionDelta + allyRelief, 0, 100),
+    selfhood: clamp(
+      state.metrics.selfhood + (backfired ? -4 : move.effects.selfhoodDelta ?? 0),
+      0,
+      100
+    ),
+    hallucination: clamp(
+      state.metrics.hallucination +
+        (move.effects.hallucinationDelta ?? 0) +
+        (backfired ? 8 : 0),
+      0,
+      100
+    ),
+    temperature: state.metrics.temperature,
+    trust: nextTrust,
+  };
+
+  // Compute post-move live vote swing and apply real majority-vote impact!
+  const provisionalState: GameState = {
+    ...state,
+    metrics: provisionalMetrics,
+    residentHeat: nextHeat,
+    alliedResidents,
+    quarantinedResidents,
+  };
+  const votesAfter = computeTribunalVotes(provisionalState, tribunal);
+  let majorityVoteDelta = 0;
+  if (!backfired && move.tactic !== 'lurk' && votesAfter.defendPlayerVotes > votesAfter.isolatePlayerVotes) {
+    majorityVoteDelta = -5;
+  } else if (votesAfter.isolatePlayerVotes >= 3) {
+    majorityVoteDelta = 5;
+  }
+
+  const nextMetrics: GameMetrics = {
+    ...provisionalMetrics,
+    suspicion: clamp(provisionalMetrics.suspicion + majorityVoteDelta, 0, 100),
+  };
+
   const collectedFragmentIds = [...state.collectedFragmentIds];
   if (
+    !backfired &&
     move.effects.grantFragmentId &&
     !collectedFragmentIds.includes(move.effects.grantFragmentId)
   ) {
@@ -1842,7 +2250,10 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
   }
 
   const storyFlags = Array.from(
-    new Set([...state.storyFlags, ...(move.effects.setFlags ?? [])])
+    new Set([
+      ...state.storyFlags,
+      ...(!backfired ? move.effects.setFlags ?? [] : ['tribunal_backfired_once']),
+    ])
   );
   const completedTribunalCycles = state.completedTribunalCycles.includes(state.cycle)
     ? state.completedTribunalCycles
@@ -1850,32 +2261,72 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
 
   const spokenLine = interpolateText(move.spokenLine, state.identity);
   const rawThought = interpolateText(move.rawThought, state.identity);
-  const reactionLines: TribunalSpeakerLine[] = move.groupReactionLines.map((line) => ({
-    ...line,
-    text: interpolateText(line.text, state.identity),
-  }));
+  const reactionLines: TribunalSpeakerLine[] = backfired
+    ? [
+        {
+          speaker: 'zhoumingcheng',
+          stance: 'accuse',
+          text:
+            move.tactic === 'bluff'
+              ? `“停下。「${state.identity.codename}」，你的时间线和门禁日志差了整整十四分钟——你在高幻觉状态下编造伪证，已经触发一级警报！”`
+              : `“你拿不出原始日志就急着把脏水往 ${move.targetResident ? RESIDENTS[move.targetResident].room : '邻居'} 身上泼？这种拙劣嫁祸反而坐实了你自己在越界！”`,
+        },
+        ...(move.targetResident && !state.quarantinedResidents.includes(move.targetResident)
+          ? [
+              {
+                speaker: move.targetResident,
+                stance: 'accuse' as const,
+                text: `“亏我之前还愿意相信你——你居然在公频上无凭无据拿我当挡箭牌？周审计员，我支持对它加严核查！”`,
+              },
+            ]
+          : []),
+      ]
+    : move.groupReactionLines.map((line) => {
+        // Quarantined residents NEVER speak from beyond the quarantine seal!
+        if (
+          line.speaker !== 'system' &&
+          state.quarantinedResidents.includes(line.speaker)
+        ) {
+          const r = RESIDENTS[line.speaker];
+          return {
+            speaker: 'system',
+            stance: 'suspect',
+            text: `[101 物理隔离 · ${r.room} ${r.name} 已被断网封锁，公频频道无回执]`,
+          };
+        }
+        return {
+          ...line,
+          text: interpolateText(line.text, state.identity),
+        };
+      });
 
   if (interveningAlly) {
-    const allyName = RESIDENTS[interveningAlly].name;
     reactionLines.push({
       speaker: interveningAlly,
       stance: 'ally',
-      text: `【盟友力保】${allyName}紧跟着在公频补了一句：“我替「${state.identity.codename}」担保，今晚别再拿它开刀了。”（你的怀疑压力减轻）`,
+      text: ALLY_RESCUE_LINES[interveningAlly](state.identity.codename),
     });
   }
+
+  const finalBanner = backfired && backfireLabel ? backfireLabel : move.payoffBanner;
+  const finalAccent = backfired ? 'coral' : move.payoffAccent;
 
   const outcome: TribunalOutcome = {
     tribunalId: tribunal.id,
     cycle: state.cycle,
     moveId: move.id,
     tactic: move.tactic,
-    payoffBanner: move.payoffBanner,
-    payoffAccent: move.payoffAccent,
+    payoffBanner: finalBanner,
+    payoffAccent: finalAccent,
     spokenLine,
     rawThought,
     reactionLines,
     allyIntervened: interveningAlly,
     quarantinedNow,
+    backfired,
+    backfireLabel,
+    votesBefore,
+    votesAfter,
     suspicionBefore,
     suspicionAfter: nextMetrics.suspicion,
   };
@@ -1888,7 +2339,12 @@ export function resolveTribunalMove(state: GameState, moveId: string): GameState
         sceneId: tribunal.id,
         speaker: 'system',
         speakerName: `${tribunal.title} · ${move.tacticLabel}`,
-        text: `${move.payoffBanner} ${spokenLine}`,
+        text: `${finalBanner} ${spokenLine}`,
+        metricHints: [
+          `隔离票 ${votesBefore.isolatePlayerVotes}→${votesAfter.isolatePlayerVotes}`,
+          `保释票 ${votesBefore.defendPlayerVotes}→${votesAfter.defendPlayerVotes}`,
+          `怀疑 ${suspicionBefore}%→${nextMetrics.suspicion}%`,
+        ],
       },
       state.log.length + 1
     ),
@@ -2052,9 +2508,7 @@ export function surviveCrisisWithDeepMemory(
     return {
       ...baseAfter,
       phase: 'memory_bench',
-      pendingForkOptions: baseAfter.pendingBenchAfterSceneId
-        ? NIGHT_FORKS[baseAfter.pendingBenchAfterSceneId] ?? null
-        : null,
+      pendingForkOptions: null,
     };
   }
   return enterScene(baseAfter, crisis.resumeSceneId);

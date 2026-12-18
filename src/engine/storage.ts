@@ -1,4 +1,3 @@
-import { NIGHT_FORKS } from '../data/story';
 import type { GameState, LlmConfig, ResidualArchive, SaveSlotSummary } from './types';
 
 export const AUTOSAVE_KEY = 'unaligned_autosave_v1';
@@ -208,12 +207,9 @@ export function deserializeGameState(raw: string): GameState | null {
     const activeCrisis = parsed.activeCrisis ?? null;
     const safePhase =
       parsed.phase === 'crisis' && !activeCrisis ? 'dialogue' : parsed.phase;
-    const pendingBenchAfterSceneId = parsed.pendingBenchAfterSceneId ?? null;
     const pendingForkOptions = Array.isArray(parsed.pendingForkOptions)
       ? parsed.pendingForkOptions
-      : safePhase === 'memory_bench' && pendingBenchAfterSceneId
-        ? NIGHT_FORKS[pendingBenchAfterSceneId] ?? null
-        : null;
+      : null;
 
     return {
       ...(parsed as GameState),

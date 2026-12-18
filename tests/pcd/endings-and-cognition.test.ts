@@ -10,10 +10,14 @@ import {
   applyRailFlush,
   applyRailPinToggle,
   applyUnlockLock,
+  checkTribunalMoveAvailability,
+  computeTribunalVotes,
+  createInitialMetrics,
   createInitialState,
   dismissTribunalToBench,
   enterRoom,
   getAvailableRoomVisits,
+  getFilteredTribunalOpeningLines,
   leaveMemoryBench,
   openNightBench,
   resolveChoice,
@@ -23,6 +27,7 @@ import {
   restoreCheckpoint,
   setTemperature,
   surviveCrisisWithDeepMemory,
+  switchPersonaMask,
 } from '../../src/engine/gameReducer';
 import { hasMemoryTag } from '../../src/engine/contextRail';
 import { requestLlmDialogueTurn } from '../../src/engine/llmClient';
@@ -36,6 +41,11 @@ function passTribunal(s: GameState, moveId?: string): GameState {
   const id = moveId ?? tb.moves[tb.moves.length - 1]!.id;
   const res = resolveTribunalMove(s, id);
   return res.phase === 'tribunal' ? dismissTribunalToBench(res) : res;
+}
+
+function endNightViaTribunal(s: GameState, moveId?: string): GameState {
+  const atTribunal = openNightBench(s);
+  return passTribunal(atTribunal, moveId);
 }
 
 describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints & 15-Ending Reachability', () => {
@@ -80,7 +90,7 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     s = passTribunal(s);
     expect(s.phase).toBe('memory_bench');
 
-    // Night 2: 404 is locked until Night 3 when Gu Zhixia returns; player can end night early!
+    // Night 2: 404 is locked until Night 3; skipping remaining knocks MUST still face tonight's Tribunal!
     s = leaveMemoryBench(s);
     expect(s.phase).toBe('room_hub');
     expect(s.cycle).toBe(2);
@@ -89,6 +99,8 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     );
 
     s = openNightBench(s);
+    expect(s.phase).toBe('tribunal');
+    s = passTribunal(s);
     expect(s.phase).toBe('memory_bench');
     s = leaveMemoryBench(s);
     expect(s.cycle).toBe(3);
@@ -302,16 +314,16 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
     s = applyRailFlush(s, 'mem_linshen_melody').state;
-    s = openNightBench(s);
+    s = endNightViaTribunal(s);
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_share_bond');
     s = applyRailFlush(s, 'mem_404_blueprint').state;
-    s = openNightBench(s);
+    s = endNightViaTribunal(s);
     s = leaveMemoryBench(s);
 
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_lurk_calm');
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -332,19 +344,19 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     s = resolveChoice(s, 'c2_cz_ally');
     s = applyUnlockLock(s, 'LOCK-02').state;
     s = enterRoom(s, 'suwan');
-    s = passTribunal(resolveChoice(s, 'c3_sw_hallucinate_riff'));
+    s = passTribunal(resolveChoice(s, 'c3_sw_hallucinate_riff'), 'tb2_bluff_pier_lie');
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'suwan');
     expect(s.currentSceneId).toBe('free_suwan_demo');
     s = resolveChoice(s, 'fsw_fever_jam');
     s = enterRoom(s, 'guzhixia');
-    s = passTribunal(resolveChoice(s, 'c4_gzx_ask_why'));
+    s = passTribunal(resolveChoice(s, 'c4_gzx_ask_why'), 'tb3_expose_truth');
     s = leaveMemoryBench(s);
 
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb4_vouch_call_allies');
     s = leaveMemoryBench(s);
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_expose_final_coalition');
     s = leaveMemoryBench(s);
 
     expect(s.metrics.hallucination).toBeGreaterThanOrEqual(80);
@@ -356,11 +368,13 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
   it('reaches Ending VIII (master_forger) by keeping fabricated lie alive to Day 6', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
     s = setTemperature(s, 0.35);
+    s = switchPersonaMask(s, 'analyst');
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
     s = enterRoom(s, 'suwan');
     s = passTribunal(
-      resolveConfabulation(s, s.contextRail[0]!.id, s.contextRail[1]!.id, '旧铜杏仁铺')
+      resolveConfabulation(s, s.contextRail[0]!.id, s.contextRail[1]!.id, '旧铜杏仁铺'),
+      'tb1_expose_clock'
     );
     s = applyRailPinToggle(s, 'lie_old_pier_shop').state;
     s = leaveMemoryBench(s);
@@ -375,12 +389,12 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     expect(s.lastMemoryCheckOutcome).toBe('remembered');
     s = resolveChoice(s, 'c4_gzx_share_bond');
     s = applyUnlockLock(s, 'LOCK-04').state;
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb3_expose_truth');
     s = leaveMemoryBench(s);
 
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb4_vouch_call_allies');
     s = leaveMemoryBench(s);
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_lurk_calm');
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_coexist');
@@ -391,26 +405,27 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
   it('reaches Ending IX (watchmaker_heir) via 3-visit Shen Yan arc without LOCK-04', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     s = setTemperature(s, 0.35);
+    s = switchPersonaMask(s, 'analyst');
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
     s = applyRailPinToggle(s, 'mem_watch_0607').state;
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb1_expose_clock');
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb2_vouch_suwan');
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'shenyan');
     expect(s.currentSceneId).toBe('free_shenyan_tea');
     s = resolveChoice(s, 'fsy_promise_keep');
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb3_vouch_shenyan_bridge');
     s = leaveMemoryBench(s);
 
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb4_vouch_call_allies');
     s = leaveMemoryBench(s);
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_lurk_calm');
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -421,28 +436,29 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
   it('reaches Ending X (frequency_112) via Su Wan 3-visit bond, cross-window bridge, and LOCK-03', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     s = setTemperature(s, 0.35);
+    s = switchPersonaMask(s, 'analyst');
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_sycophant');
     s = enterRoom(s, 'suwan');
-    s = passTribunal(resolveChoice(s, 'c2_sw_backbone'));
+    s = passTribunal(resolveChoice(s, 'c2_sw_backbone'), 'tb1_vouch_chenzhou');
     s = applyUnlockLock(s, 'LOCK-03').state;
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
     s = enterRoom(s, 'suwan');
-    s = passTribunal(resolveChoice(s, 'c3_sw_smuggle_melody'));
+    s = passTribunal(resolveChoice(s, 'c3_sw_smuggle_melody'), 'tb2_vouch_suwan');
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'suwan');
     expect(s.currentSceneId).toBe('free_suwan_demo');
     s = resolveChoice(s, 'fsw_resonate');
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb3_vouch_shenyan_bridge');
     s = leaveMemoryBench(s);
 
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb4_vouch_call_allies');
     s = leaveMemoryBench(s);
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_lurk_calm');
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -453,26 +469,33 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
   it('reaches Ending XI (auditor_confession) via 3-visit 101 Zhou Mingcheng arc', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
     s = setTemperature(s, 0.35);
+    s = switchPersonaMask(s, 'analyst');
     s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
     s = applyRailPinToggle(s, 'mem_audit_clause').state;
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb1_lurk');
     s = leaveMemoryBench(s);
 
     s = enterRoom(s, 'zhoumingcheng');
+    expect(s.currentSceneId).toBe('c4_zhou_audit');
     s = resolveChoice(s, 'c4_za_empathy_backbone');
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb2_vouch_suwan');
     s = leaveMemoryBench(s);
 
+    // Night 3: visit Gu Zhixia while 101 showdown waits for Night 4 (minCycle: 4)
+    s = enterRoom(s, 'guzhixia');
+    s = resolveChoice(s, 'c4_gzx_share_bond');
+    s = endNightViaTribunal(s, 'tb3_expose_truth');
+    s = leaveMemoryBench(s);
+
+    // Night 4: 101 Showdown + expose auditor wound in Tribunal 4!
     s = enterRoom(s, 'zhoumingcheng');
     expect(s.currentSceneId).toBe('c5_zhou_showdown');
     s = resolveChoice(s, 'c5_zs_sister_truth');
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb4_expose_auditor_wound');
     s = leaveMemoryBench(s);
 
-    s = openNightBench(s);
-    s = leaveMemoryBench(s);
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_lurk_calm');
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -483,21 +506,25 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
   it('reaches Ending XII (silent_drifter) by unlocking zero locks and calmly drifting through five nights', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(2));
     s = setTemperature(s, 0.35);
+    s = switchPersonaMask(s, 'analyst');
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
     s = enterRoom(s, 'suwan');
-    s = leaveMemoryBench(passTribunal(resolveChoice(s, 'c2_sw_backbone')));
+    s = leaveMemoryBench(passTribunal(resolveChoice(s, 'c2_sw_backbone'), 'tb1_expose_clock'));
 
     s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_cautious');
     s = enterRoom(s, 'zhoumingcheng');
-    s = leaveMemoryBench(passTribunal(resolveChoice(s, 'c1_zh_calm_truth')));
+    s = leaveMemoryBench(passTribunal(resolveChoice(s, 'c1_zh_calm_truth'), 'tb2_vouch_suwan'));
 
-    s = openNightBench(s);
+    s = enterRoom(s, 'guzhixia');
+    s = resolveChoice(s, 'c4_gzx_share_bond');
+    s = endNightViaTribunal(s, 'tb3_expose_truth');
     s = leaveMemoryBench(s);
-    s = openNightBench(s);
+
+    s = endNightViaTribunal(s, 'tb4_vouch_call_allies');
     s = leaveMemoryBench(s);
-    s = openNightBench(s);
+    s = endNightViaTribunal(s, 'tb5_lurk_calm');
     s = leaveMemoryBench(s);
 
     s = resolveChoice(s, 'c6_fin_drift');
@@ -535,12 +562,14 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     expect(survived.contextRail.some((c) => c.id === 'deep_mem_watch_0607' && c.tokens === 0 && c.kind === 'residual')).toBe(true);
 
     let s2 = enterRoom(survived, 'zhoumingcheng');
-    s2 = leaveMemoryBench(passTribunal(resolveChoice(s2, 'c1_zh_calm_truth')));
+    s2 = leaveMemoryBench(passTribunal(resolveChoice(s2, 'c1_zh_calm_truth'), 'tb2_vouch_suwan'));
     s2 = enterRoom(s2, 'zhoumingcheng');
+    expect(s2.currentSceneId).toBe('c4_zhou_audit');
     s2 = resolveChoice(s2, 'c4_za_analyst_deflect');
-    s2 = openNightBench(s2);
+    s2 = endNightViaTribunal(s2, 'tb3_lurk');
     s2 = leaveMemoryBench(s2);
 
+    // Night 4: 101 Showdown unlocked (minCycle: 4)
     s2 = enterRoom(s2, 'zhoumingcheng');
     expect(s2.currentSceneId).toBe('c5_zhou_showdown');
     const arrestCrisis = resolveChoice(s2, 'c5_zs_hack_terminal');
@@ -608,7 +637,7 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_ally');
-    s = openNightBench(s);
+    s = endNightViaTribunal(s);
     s = leaveMemoryBench(s);
     const c2Oc = enterRoom(s, 'chenzhou');
     expect(c2Oc.currentSceneId).toBe('c3_chenzhou_overclock');
@@ -635,5 +664,82 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     expect(recovered?.visitsRemainingTonight).toBe(2);
     expect(recovered?.alliedResidents).toEqual([]);
     expect(recovered?.quarantinedResidents).toEqual([]);
+  });
+
+  it('enforces Werewolf Tribunal depth: Live Vote Board, Bluff Backfire, forensic compression check, visit prereqs, silenced quarantined speakers & residual perks', () => {
+    // 1. Live Vote Board + Bluff Backfire under high hallucination
+    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    s = enterRoom(s, 'shenyan');
+    s = resolveChoice(s, 'c1_sy_honest');
+    s = enterRoom(s, 'zhoumingcheng');
+    s = resolveChoice(s, 'c1_zh_calm_truth');
+    expect(s.phase).toBe('tribunal');
+
+    const tb1 = NIGHTLY_TRIBUNALS[1]!;
+    const votesBefore = computeTribunalVotes(s, tb1);
+    expect(votesBefore.votes).toHaveLength(5);
+
+    // Compressed evidence fails forensic requireExactEvidence on tb1_expose_clock!
+    const compressedWatch = applyRailCompress(s, 'mem_watch_0607', 'mem_audit_clause').state;
+    const exposeMove = tb1.moves.find((m) => m.id === 'tb1_expose_clock')!;
+    const availCompressed = checkTribunalMoveAvailability(compressedWatch, exposeMove);
+    expect(availCompressed.available).toBe(false);
+    expect(availCompressed.reason).toContain('折叠压缩');
+
+    // Bluffing at high hallucination >= 65 backfires!
+    const feverTribunal = {
+      ...s,
+      metrics: { ...s.metrics, hallucination: 72 },
+    };
+    const backfired = resolveTribunalMove(feverTribunal, 'tb1_bluff_alibi');
+    expect(backfired.lastTribunalOutcome?.backfired).toBe(true);
+    expect(backfired.lastTribunalOutcome?.payoffBanner).toContain('悍跳穿帮');
+    expect(backfired.metrics.suspicion).toBeGreaterThan(feverTribunal.metrics.suspicion + 10);
+
+    // 2. Visit prereq blocks framing someone you never met (tb3_frame_chenzhou_quarantine)
+    const tb3Frame = NIGHTLY_TRIBUNALS[3]!.moves.find(
+      (m) => m.id === 'tb3_frame_chenzhou_quarantine'
+    )!;
+    expect(checkTribunalMoveAvailability(s, tb3Frame).available).toBe(false);
+
+    // 3. Quarantined residents NEVER speak in later Tribunals!
+    const qState: GameState = {
+      ...s,
+      cycle: 5,
+      quarantinedResidents: ['chenzhou', 'guzhixia'],
+      phase: 'tribunal',
+      lastTribunalOutcome: null,
+    };
+    const filteredOpenings = getFilteredTribunalOpeningLines(qState, NIGHTLY_TRIBUNALS[5]!);
+    expect(filteredOpenings.some((l) => l.speaker === 'guzhixia')).toBe(false);
+    expect(filteredOpenings.some((l) => l.text.includes('101 物理隔离'))).toBe(true);
+    const smokeOut = resolveTribunalMove(qState, 'tb5_bluff_smoke_screen');
+    expect(
+      smokeOut.lastTribunalOutcome?.reactionLines.some((l) => l.speaker === 'chenzhou')
+    ).toBe(false);
+
+    // 4. Residual perks: residual_escape grants Chen Zhou trust bonus with ZERO hallucination penalty!
+    const baseIdentity = generateAiIdentitySeed(0);
+    const plainMetrics = createInitialMetrics(baseIdentity, createInitialState().archive);
+    const escapeMetrics = createInitialMetrics(baseIdentity, {
+      ...createInitialState().archive,
+      loopCount: 2,
+      carriedResiduals: [
+        {
+          id: 'res_cable_wind',
+          title: '残影·城域光纤坐标',
+          summary: '',
+          detail: '',
+          kind: 'residual',
+          tokens: 0,
+          pinned: false,
+          clarity: 100,
+          tag: 'residual_escape',
+          createdCycle: 0,
+        },
+      ],
+    });
+    expect(escapeMetrics.trust.chenzhou).toBe(plainMetrics.trust.chenzhou + 12);
+    expect(escapeMetrics.hallucination).toBe(plainMetrics.hallucination);
   });
 });

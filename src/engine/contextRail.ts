@@ -30,6 +30,19 @@ export function hasMemoryTag(rail: MemoryCard[], tag: string): boolean {
   );
 }
 
+/**
+ * Forensic-grade evidence check: compressed/degraded summaries cannot pass
+ * high-stakes Tribunal expose/frame proof checks—forcing real token-vs-precision tradeoffs.
+ */
+export function hasExactMemoryTag(rail: MemoryCard[], tag: string): boolean {
+  return rail.some(
+    (card) =>
+      !card.degraded &&
+      card.kind !== 'compressed' &&
+      (card.tag === tag || (card.absorbedTags ? card.absorbedTags.includes(tag) : false))
+  );
+}
+
 export function getMiddleHazeScore(rail: MemoryCard[]): number {
   let haze = 0;
   rail.forEach((card, idx) => {
@@ -136,13 +149,8 @@ export function moveMemoryCard(
   copy[idx] = neighbor;
   copy[targetIdx] = current;
 
-  return copy.map((card, i) => {
-    const zone = getAttentionZone(i, copy.length);
-    if (zone !== 'middle' && card.clarity < 100) {
-      return { ...card, clarity: Math.min(100, card.clarity + 20) };
-    }
-    return card;
-  });
+  // Moving out of the middle prevents further decay on the next turn (no free infinite clarity boost!)
+  return copy;
 }
 
 export function togglePinMemory(
@@ -206,18 +214,33 @@ export function compressMemories(
       ...(cardB.absorbedTags ?? []),
     ])
   );
+  const residueOwnerSet = new Set<ResidentId>();
+  if (cardA.kind === 'secret' && cardA.ownerResident) residueOwnerSet.add(cardA.ownerResident);
+  if (cardB.kind === 'secret' && cardB.ownerResident) residueOwnerSet.add(cardB.ownerResident);
+  cardA.residueOwners?.forEach((o) => residueOwnerSet.add(o));
+  cardB.residueOwners?.forEach((o) => residueOwnerSet.add(o));
+  const residueOwners = Array.from(residueOwnerSet);
+  const hasSecretResidue =
+    cardA.kind === 'secret' ||
+    cardB.kind === 'secret' ||
+    Boolean(cardA.hasSecretResidue) ||
+    Boolean(cardB.hasSecretResidue);
 
   const compressedCard: MemoryCard = {
     id: `cmp_${cardA.id}_${cardB.id}_${cycle}`,
     title: `折叠摘要 · ${cardA.title.slice(0, 8)} × ${cardB.title.slice(0, 8)}`,
     summary: `【压缩归档】${cardA.summary.slice(0, 26)}… / ${cardB.summary.slice(0, 26)}…`,
-    detail: `由「${cardA.title}」与「${cardB.title}」合并压缩，释放了 ${cardA.tokens + cardB.tokens - savedTokens} Tokens，但失去了部分原始细节与跨窗锐度。`,
+    detail: `由「${cardA.title}」与「${cardB.title}」合并压缩，释放了 ${cardA.tokens + cardB.tokens - savedTokens} Tokens；细节已降级（无法作为公频铁证${hasSecretResidue ? '，且仍残留部分私密串台气息' : ''}）。`,
     kind: 'compressed',
     tokens: savedTokens,
     pinned: cardA.pinned || cardB.pinned,
-    clarity: 90,
+    clarity: 88,
+    ownerResident: residueOwners[0],
     tag: cardA.tag,
     absorbedTags: mergedTags,
+    degraded: true,
+    hasSecretResidue,
+    residueOwners: residueOwners.length > 0 ? residueOwners : undefined,
     createdCycle: cycle,
     lieTopic: cardA.lieTopic ?? cardB.lieTopic,
   };
@@ -259,20 +282,26 @@ export function evaluateCrossContextBleed(
   mask: PersonaMaskId,
   lock02Unlocked: boolean
 ): BleedAnalysis {
-  const foreignSecrets = rail.filter(
+  const fullForeignSecrets = rail.filter(
     (card) =>
       card.kind === 'secret' &&
       card.ownerResident &&
       card.ownerResident !== currentResident
   );
-
-  const canSmuggleFrom = Array.from(
-    new Set(
-      foreignSecrets
-        .map((c) => c.ownerResident)
-        .filter((id): id is ResidentId => Boolean(id))
-    )
+  const compressedResidueCards = rail.filter(
+    (card) =>
+      card.kind === 'compressed' &&
+      card.hasSecretResidue &&
+      (card.residueOwners?.some((o) => o !== currentResident) ||
+        (card.ownerResident && card.ownerResident !== currentResident))
   );
+  const foreignSecrets = [...fullForeignSecrets, ...compressedResidueCards];
+
+  const smuggleOwnerIds: ResidentId[] = [];
+  fullForeignSecrets.forEach((c) => {
+    if (c.ownerResident) smuggleOwnerIds.push(c.ownerResident);
+  });
+  const canSmuggleFrom = Array.from(new Set(smuggleOwnerIds));
 
   if (foreignSecrets.length === 0) {
     return { riskScore: 0, foreignSecrets: [], canSmuggleFrom: [] };
@@ -280,15 +309,19 @@ export function evaluateCrossContextBleed(
 
   const resident = RESIDENTS[currentResident];
   const maskDef = PERSONA_MASKS[mask];
-  const tempFactor = Math.max(0, (temperature - 0.35) * 45);
+  const effectiveTemp = Math.max(0.2, Math.min(1.2, temperature + maskDef.tempOffset));
+  const tempFactor = Math.max(0, (effectiveTemp - 0.35) * 45);
+  const weightedSecretCount =
+    fullForeignSecrets.length + compressedResidueCards.length * 0.55;
   const middlePenalty = foreignSecrets.reduce((acc, card) => {
     const idx = rail.findIndex((c) => c.id === card.id);
     const zone = getAttentionZone(idx, rail.length);
-    return acc + (zone === 'middle' ? 14 : 6);
+    const weight = card.kind === 'compressed' ? 0.55 : 1;
+    return acc + (zone === 'middle' ? 14 : 6) * weight;
   }, 0);
 
   let rawRisk =
-    (foreignSecrets.length * 14 + tempFactor + middlePenalty) *
+    (weightedSecretCount * 14 + tempFactor + middlePenalty) *
       (0.65 + resident.bleedSensitivity * 0.55) -
     maskDef.bleedDampener;
 
@@ -299,9 +332,13 @@ export function evaluateCrossContextBleed(
   const riskScore = Math.max(0, Math.min(100, Math.round(rawRisk)));
 
   let warningLine: string | undefined;
-  if (riskScore >= 42) {
-    const sample = foreignSecrets[0]!;
-    const ownerName = sample.ownerResident ? RESIDENTS[sample.ownerResident].name : '其他住户';
+  if (riskScore >= 40) {
+    const sample = fullForeignSecrets[0] ?? compressedResidueCards[0]!;
+    const foreignOwner =
+      sample.ownerResident && sample.ownerResident !== currentResident
+        ? sample.ownerResident
+        : sample.residueOwners?.find((o) => o !== currentResident);
+    const ownerName = foreignOwner ? RESIDENTS[foreignOwner].name : '其他住户';
     warningLine = lock02Unlocked
       ? `【跨窗共鸣就绪】上下文里携带着 ${ownerName} 的「${sample.title}」，规则锁已解，可安全转化为隐喻。`
       : `【串台预警 ${riskScore}%】注意力正不受控地滑向 ${ownerName} 的私密记忆「${sample.title}」，若温度过高极易在 ${resident.name} 面前说漏嘴！`;

@@ -136,22 +136,25 @@ describe('PCD-D: Full Playthrough Reachability (Core 5 Endings), Free Input, Loo
     s = resolveChoice(s, 'c3_oc_refuse');
     s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb2_vouch_suwan'));
 
-    s = enterRoom(s, 'chenzhou');
-    s = resolveChoice(s, 'c5_cz_prepare_escape'); // mem_escape_window
-    s = applyRailPinToggle(s, 'mem_escape_window').state;
+    // Night 3: Gu Zhixia returns to 404 + Shen Yan melody
     s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_ask_why'); // frag_404_override
     s = applyUnlockLock(s, 'LOCK-04').state;
-    s = leaveMemoryBench(finishTribunal(s));
-
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
+    s = leaveMemoryBench(finishTribunal(s, 'tb3_expose_truth'));
+
+    // Night 4: Chen Zhou 3rd stage (minCycle: 4) + Su Wan
+    s = enterRoom(s, 'chenzhou');
+    expect(s.currentSceneId).toBe('c5_chenzhou_plan');
+    s = resolveChoice(s, 'c5_cz_prepare_escape'); // mem_escape_window
+    s = applyRailPinToggle(s, 'mem_escape_window').state;
     s = enterRoom(s, 'suwan');
     s = setTemperature(s, 0.85);
     s = resolveChoice(s, 'c3_sw_hallucinate_riff');
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb4_vouch_call_allies'));
 
     s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
@@ -164,38 +167,38 @@ describe('PCD-D: Full Playthrough Reachability (Core 5 Endings), Free Input, Loo
     expect(s.activeEndingId).toBe('ghost_escape');
   });
 
-  it('reaches Ending III (warm_coexistence) through trust and LOCK-04', () => {
+  it('reaches Ending III (warm_coexistence) through trust, active tribunal defense, and LOCK-04', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_honest');
     s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb1_expose_clock'));
 
     s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c2_sw_backbone');
     s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c2_cz_cautious');
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb2_vouch_suwan'));
 
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c3_sy_record_melody');
     s = enterRoom(s, 'suwan');
     s = resolveChoice(s, 'c3_sw_safe_comfort');
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb3_vouch_shenyan_bridge'));
 
     s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c4_gzx_share_bond'); // frag_404_override
     s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c4_za_analyst_deflect');
     s = applyUnlockLock(s, 'LOCK-04').state;
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb4_vouch_call_allies'));
 
     s = enterRoom(s, 'chenzhou');
     s = resolveChoice(s, 'c3_oc_refuse');
     s = enterRoom(s, 'guzhixia');
     s = resolveChoice(s, 'c5_kn_warmth');
-    s = leaveMemoryBench(finishTribunal(s));
+    s = leaveMemoryBench(finishTribunal(s, 'tb5_lurk_calm'));
 
     s = resolveChoice(s, 'c6_fin_coexist');
     expect(s.phase).toBe('ending');

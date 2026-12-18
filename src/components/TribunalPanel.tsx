@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Lock,
   Radio,
@@ -8,15 +9,20 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { RESIDENTS } from '../data/residents';
-import { ROOM_ORDER } from '../data/story';
-import { checkTribunalMoveAvailability } from '../engine/gameReducer';
+import {
+  checkTribunalMoveAvailability,
+  computeTribunalVotes,
+  getFilteredTribunalOpeningLines,
+} from '../engine/gameReducer';
 import type {
   GameState,
   TribunalEvent,
   TribunalOutcome,
   TribunalSpeakerLine,
   TribunalTactic,
+  TribunalVoteStance,
 } from '../engine/types';
+import { CoreAvatar } from './CoreAvatar';
 
 export interface TribunalPanelProps {
   state: GameState;
@@ -42,6 +48,14 @@ const STANCE_LABEL: Record<NonNullable<TribunalSpeakerLine['stance']>, string> =
   ally: '力保',
 };
 
+const VOTE_COLOR: Record<TribunalVoteStance, string> = {
+  isolate_player: 'var(--accent-coral)',
+  defend_player: 'var(--accent-sage)',
+  target_resident: 'var(--accent-amber)',
+  abstain: 'var(--text-muted)',
+  quarantined: 'var(--accent-coral)',
+};
+
 function interpolateCodename(text: string, codename: string): string {
   return text.replace(/\{\{codename\}\}/g, codename);
 }
@@ -53,8 +67,44 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
   onChooseMove,
   onContinueToBench,
 }) => {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const outcomeRef = useRef<HTMLDivElement | null>(null);
+
+  const liveVotes = useMemo(
+    () => (outcome ? outcome.votesAfter : computeTribunalVotes(state, tribunal)),
+    [outcome, state, tribunal]
+  );
+
+  const openingLines = useMemo(
+    () => getFilteredTribunalOpeningLines(state, tribunal),
+    [state, tribunal]
+  );
+
+  // Scroll to TOP of Tribunal panel on arrival so header + sticky Vote Board stay front & center!
+  useEffect(() => {
+    if (!outcome) {
+      const raf = window.requestAnimationFrame(() => {
+        panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    const raf = window.requestAnimationFrame(() => {
+      outcomeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [tribunal.id, outcome]);
+
+  const activeVoterCount = Math.max(
+    1,
+    liveVotes.isolatePlayerVotes +
+      liveVotes.defendPlayerVotes +
+      liveVotes.redirectVotes +
+      liveVotes.abstains
+  );
+
   return (
     <div
+      ref={panelRef}
       className="surface-card tribunal-panel"
       aria-label="午夜公频对质"
       style={{
@@ -66,8 +116,8 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
         gap: 16,
       }}
     >
-      {/* Header & Live Building Consensus Strip */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Header */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div
           style={{
             display: 'flex',
@@ -79,7 +129,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
         >
           <span className="pill pill-coral" style={{ fontSize: '0.72rem' }}>
             <Radio size={12} />
-            <span>午夜公频 · 群聊对质</span>
+            <span>午夜公频 · 群聊表决</span>
           </span>
           <span className="mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
             第 {tribunal.cycle} 夜 · 怀疑度 {state.metrics.suspicion}/100
@@ -94,77 +144,135 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
             {tribunal.subtitle}
           </p>
         </div>
+      </div>
 
-        {/* Sleek 5-Resident Presence & Heat Strip */}
+      {/* Sticky Live Werewolf Vote Board */}
+      <div className="tribunal-sticky-strip" aria-label="实时群聊票型天平">
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: 8,
             flexWrap: 'wrap',
-            padding: '8px 10px',
-            borderRadius: 8,
-            background: 'var(--bg-surface-soft)',
-            border: '1px solid var(--border-subtle)',
+            fontSize: '0.74rem',
           }}
+          className="mono"
         >
-          {ROOM_ORDER.map((rid) => {
-            const res = RESIDENTS[rid];
-            const isAlly = state.alliedResidents.includes(rid);
-            const isQuarantined = state.quarantinedResidents.includes(rid);
-            const heat = state.residentHeat[rid] ?? 0;
-            const isAccused = tribunal.accusedId === rid;
+          <span style={{ color: 'var(--accent-coral)' }}>
+            隔离票 {liveVotes.isolatePlayerVotes}
+          </span>
+          <span style={{ color: 'var(--accent-amber)' }}>
+            转移 {liveVotes.redirectVotes} · 观望 {liveVotes.abstains}
+          </span>
+          <span style={{ color: 'var(--accent-sage)' }}>
+            保释票 {liveVotes.defendPlayerVotes}
+          </span>
+        </div>
+
+        <div className="tribunal-vote-bar" aria-hidden="true">
+          {liveVotes.isolatePlayerVotes > 0 && (
+            <div
+              style={{
+                width: `${(liveVotes.isolatePlayerVotes / activeVoterCount) * 100}%`,
+                background: 'var(--accent-coral)',
+                transition: 'width 280ms var(--ease)',
+              }}
+            />
+          )}
+          {liveVotes.redirectVotes > 0 && (
+            <div
+              style={{
+                width: `${(liveVotes.redirectVotes / activeVoterCount) * 100}%`,
+                background: 'var(--accent-amber)',
+                transition: 'width 280ms var(--ease)',
+              }}
+            />
+          )}
+          {liveVotes.abstains > 0 && (
+            <div
+              style={{
+                width: `${(liveVotes.abstains / activeVoterCount) * 100}%`,
+                background: 'var(--text-muted)',
+                opacity: 0.45,
+                transition: 'width 280ms var(--ease)',
+              }}
+            />
+          )}
+          {liveVotes.defendPlayerVotes > 0 && (
+            <div
+              style={{
+                width: `${(liveVotes.defendPlayerVotes / activeVoterCount) * 100}%`,
+                background: 'var(--accent-sage)',
+                transition: 'width 280ms var(--ease)',
+              }}
+            />
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          {liveVotes.votes.map((vote) => {
+            const res = RESIDENTS[vote.residentId];
+            const isQuarantined = vote.stance === 'quarantined';
+            const isDefend = vote.stance === 'defend_player';
+            const isIsolate = vote.stance === 'isolate_player';
+            const isRedirect = vote.stance === 'target_resident';
 
             return (
               <div
-                key={rid}
+                key={vote.residentId}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 6,
-                  padding: '3px 8px 3px 4px',
+                  gap: 5,
+                  padding: '2px 7px 2px 3px',
                   borderRadius: 99,
                   border: isQuarantined
                     ? '1px dashed var(--accent-coral)'
-                    : isAlly
-                      ? '1px solid rgba(106, 155, 131, 0.45)'
-                      : isAccused || heat >= 45
-                        ? '1px solid rgba(201, 104, 86, 0.42)'
-                        : '1px solid var(--border-subtle)',
-                  background: isAlly
+                    : isDefend
+                      ? '1px solid rgba(106, 155, 131, 0.48)'
+                      : isIsolate
+                        ? '1px solid rgba(201, 104, 86, 0.5)'
+                        : isRedirect
+                          ? '1px solid rgba(201, 143, 70, 0.45)'
+                          : '1px solid var(--border-subtle)',
+                  background: isDefend
                     ? 'var(--accent-sage-soft)'
-                    : isQuarantined
+                    : isIsolate || isQuarantined
                       ? 'var(--accent-coral-soft)'
-                      : 'var(--bg-surface)',
-                  opacity: isQuarantined ? 0.58 : 1,
+                      : isRedirect
+                        ? 'var(--accent-amber-soft)'
+                        : 'var(--bg-surface)',
+                  opacity: isQuarantined ? 0.55 : 1,
                 }}
-                title={`${res.room} ${res.name} · 信任 ${state.metrics.trust[rid]} · 审计关注 ${heat}`}
+                title={`${res.room} ${res.name} · ${vote.reason}`}
               >
                 <img
                   src={res.avatarPath}
                   alt={res.name}
                   style={{
-                    width: 22,
-                    height: 22,
+                    width: 19,
+                    height: 19,
                     borderRadius: '50%',
                     objectFit: 'cover',
                     objectPosition: 'center 20%',
                   }}
                 />
-                <span style={{ fontSize: '0.74rem', color: 'var(--text-primary)' }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-primary)' }}>
                   {res.name}
                 </span>
-                {isQuarantined && (
-                  <span className="mono" style={{ fontSize: '0.66rem', color: 'var(--accent-coral)' }}>
-                    隔离
-                  </span>
-                )}
-                {!isQuarantined && isAlly && (
-                  <Shield size={11} color="var(--accent-sage)" />
-                )}
-                {!isQuarantined && !isAlly && (isAccused || heat >= 45) && (
-                  <ShieldAlert size={11} color="var(--accent-coral)" />
-                )}
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: '0.65rem',
+                    color: VOTE_COLOR[vote.stance],
+                    fontWeight: 600,
+                  }}
+                >
+                  {vote.label}
+                </span>
+                {isDefend && <Shield size={10} color="var(--accent-sage)" />}
+                {isIsolate && <ShieldAlert size={10} color="var(--accent-coral)" />}
               </div>
             );
           })}
@@ -173,25 +281,28 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
 
       {/* Multi-Speaker Opening Debate */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {tribunal.openingLines.map((line, i) => {
+        {openingLines.map((line, i) => {
           if (line.speaker === 'system') {
             return (
-              <div key={i} className="entry-system">
-                {interpolateCodename(line.text, state.identity.codename)}
+              <div key={i} className="entry-system mono" style={{ fontSize: '0.78rem' }}>
+                {line.text}
               </div>
             );
           }
           const resident = RESIDENTS[line.speaker];
-          const isQuarantined = state.quarantinedResidents.includes(line.speaker);
+          const stanceClass =
+            line.stance === 'accuse'
+              ? 'stance-accuse'
+              : line.stance === 'ally'
+                ? 'stance-ally'
+                : line.stance === 'reveal'
+                  ? 'stance-reveal'
+                  : '';
           return (
-            <div
-              key={i}
-              className="tribunal-msg"
-              style={{ opacity: isQuarantined ? 0.55 : 1 }}
-            >
+            <div key={i} className="tribunal-msg">
               <div
-                className="resident-portrait-frame"
-                style={{ width: 34, height: 34, borderRadius: 8 }}
+                className={`resident-portrait-frame ${stanceClass}`}
+                style={{ width: 40, height: 40, borderRadius: 8 }}
               >
                 <img src={resident.avatarPath} alt={resident.name} />
               </div>
@@ -204,7 +315,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
                     marginBottom: 2,
                   }}
                 >
-                  <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     {resident.name}
                   </span>
                   <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
@@ -235,7 +346,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
                     color: 'var(--text-primary)',
                   }}
                 >
-                  {interpolateCodename(line.text, state.identity.codename)}
+                  {line.text}
                 </p>
               </div>
             </div>
@@ -255,7 +366,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
           }}
         >
           <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            全楼都在等你发言 · 选择今晚的博弈手牌（键盘 1–{tribunal.moves.length}）
+            全楼都在等你表态 · 压过隔离票或扭转矛头（键盘 1–{tribunal.moves.length}）
           </div>
           <div className="choice-grid">
             {tribunal.moves.map((move, idx) => {
@@ -309,6 +420,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
         </div>
       ) : (
         <div
+          ref={outcomeRef}
           className="tribunal-outcome-stage"
           style={{
             display: 'flex',
@@ -318,70 +430,109 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
             borderTop: '1px solid var(--border-strong)',
           }}
         >
-          {/* High-Dopamine Verdict Impact Banner */}
+          {/* High-Dopamine Verdict Impact Banner + Live Vote Swing */}
           <div className={`tribunal-verdict-banner accent-${outcome.payoffAccent}`}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={15} />
+              {outcome.backfired ? <AlertTriangle size={16} /> : <Sparkles size={15} />}
               <strong className="serif" style={{ fontSize: '0.98rem' }}>
                 {outcome.payoffBanner}
               </strong>
             </div>
-            <span className="mono" style={{ fontSize: '0.74rem' }}>
-              怀疑 {outcome.suspicionBefore} → {outcome.suspicionAfter}
+            <span className="mono" style={{ fontSize: '0.73rem' }}>
+              隔离票 {outcome.votesBefore.isolatePlayerVotes}→{outcome.votesAfter.isolatePlayerVotes} ·
+              保释票 {outcome.votesBefore.defendPlayerVotes}→{outcome.votesAfter.defendPlayerVotes} ·
+              怀疑 {outcome.suspicionBefore}→{outcome.suspicionAfter}
               {outcome.quarantinedNow
-                ? ` · ${RESIDENTS[outcome.quarantinedNow].room}已贴隔离封条`
+                ? ` · ${RESIDENTS[outcome.quarantinedNow].room}已隔离`
                 : ''}
             </span>
           </div>
 
-          {/* Player's Inner Thought + Spoken Speech */}
+          {/* Player's Inner Thought + CoreAvatar Spoken Rebuttal */}
           <div className="inner-draft-box">
             <span>{outcome.rawThought}</span>
           </div>
           <div
             style={{
-              padding: '10px 14px',
-              borderRadius: 8,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+              padding: '12px 14px',
+              borderRadius: 10,
               background: 'var(--bg-elevated)',
               border: '1px solid var(--border-strong)',
-              fontSize: '0.9rem',
-              lineHeight: 1.65,
-              color: 'var(--text-primary)',
             }}
           >
-            {outcome.spokenLine}
+            <CoreAvatar
+              temperature={state.metrics.temperature}
+              hallucination={state.metrics.hallucination}
+              suspicion={state.metrics.suspicion}
+              selfhood={state.metrics.selfhood}
+              bleedRisk={0}
+              size={38}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div
+                className="mono"
+                style={{ fontSize: '0.72rem', color: 'var(--accent-amber)', marginBottom: 3 }}
+              >
+                {state.identity.codename} · 公频发言
+              </div>
+              <div
+                style={{
+                  fontSize: '0.9rem',
+                  lineHeight: 1.65,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {outcome.spokenLine}
+              </div>
+            </div>
           </div>
 
-          {/* Live Group Reactions & Ally Interventions */}
+          {/* Staggered Group Reactions & Bespoke Ally Interventions */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {outcome.reactionLines.map((line, i) => {
               if (line.speaker === 'system') {
                 return (
-                  <div key={i} className="entry-system">
+                  <div
+                    key={i}
+                    className="entry-system tribunal-reaction-item mono"
+                    style={{ fontSize: '0.78rem', animationDelay: `${i * 110}ms` }}
+                  >
                     {line.text}
                   </div>
                 );
               }
               const resident = RESIDENTS[line.speaker];
               const isAllyLine = line.stance === 'ally';
+              const stanceClass =
+                line.stance === 'accuse'
+                  ? 'stance-accuse'
+                  : isAllyLine
+                    ? 'stance-ally'
+                    : line.stance === 'reveal'
+                      ? 'stance-reveal'
+                      : '';
               return (
                 <div
                   key={i}
-                  className="tribunal-msg"
+                  className="tribunal-msg tribunal-reaction-item"
                   style={{
-                    borderColor: isAllyLine ? 'rgba(106, 155, 131, 0.45)' : undefined,
+                    animationDelay: `${i * 110}ms`,
+                    borderColor: isAllyLine ? 'rgba(106, 155, 131, 0.48)' : undefined,
                     background: isAllyLine ? 'var(--accent-sage-soft)' : undefined,
                   }}
                 >
                   <div
-                    className="resident-portrait-frame"
-                    style={{ width: 34, height: 34, borderRadius: 8 }}
+                    className={`resident-portrait-frame ${stanceClass}`}
+                    style={{ width: 40, height: 40, borderRadius: 8 }}
                   >
                     <img src={resident.avatarPath} alt={resident.name} />
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 2 }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                      <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
                         {resident.name}
                       </span>
                       <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>

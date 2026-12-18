@@ -56,7 +56,11 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
 
     if (phase === 'spoken' && visibleChars < entry.text.length) {
       const timer = window.setTimeout(() => {
-        soundEngine.play('typeTick');
+        soundEngine.playVoiceTick(
+          entry.speaker === 'resident'
+            ? (entry.residentId ?? 'ai')
+            : entry.speaker
+        );
         setVisibleChars((c) => Math.min(entry.text.length, c + 3));
       }, 15);
       return () => window.clearTimeout(timer);
@@ -71,6 +75,13 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
       setVisibleChars(entry.text.length);
     }
   }, [skipSignal, shouldAnimate, entry]);
+
+function classifyDeltaChip(hint: string): string {
+  if (/怀疑.*\+|案底|隔离/.test(hint)) return 'delta-chip delta-warn';
+  if (/幻觉.*\+/.test(hint)) return 'delta-chip delta-plum';
+  if (/信任.*\+|自我.*\+|怀疑.*-|保释/.test(hint)) return 'delta-chip delta-pos';
+  return 'delta-chip';
+}
 
   if (entry.speaker === 'system') {
     return (
@@ -88,6 +99,15 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
         <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.72 }}>
           {entry.text}
         </div>
+        {entry.metricHints && entry.metricHints.length > 0 && (
+          <div className="post-turn-deltas mono">
+            {entry.metricHints.map((hint, idx) => (
+              <span key={idx} className={classifyDeltaChip(hint)}>
+                {hint}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -242,6 +262,19 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
           )}
         </p>
       )}
+
+      {/* Post-turn consequence feedback (only shown AFTER the choice is made, never pre-choice!) */}
+      {entry.metricHints &&
+        entry.metricHints.length > 0 &&
+        (!shouldAnimate || (phase === 'spoken' && visibleChars >= entry.text.length)) && (
+          <div className="post-turn-deltas mono">
+            {entry.metricHints.map((hint, idx) => (
+              <span key={idx} className={classifyDeltaChip(hint)}>
+                {hint}
+              </span>
+            ))}
+          </div>
+        )}
     </article>
   );
 };

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   Flame,
   Loader2,
@@ -10,6 +12,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { ARCHETYPE_PRESETS } from '../data/residents';
+import { createInitialMetrics } from '../engine/gameReducer';
 import { isLlmConfigured, requestLlmSelfIdentity } from '../engine/llmClient';
 import { compileSystemPrompt, generateAiIdentitySeed } from '../engine/promptEngine';
 import type {
@@ -62,6 +65,9 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
   onConfirm,
 }) => {
   const [draft, setDraft] = useState<ProtagonistIdentity>(() => ({ ...initialIdentity }));
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(
+    initialIdentity.archetype === 'custom'
+  );
   const [seedCursor, setSeedCursor] = useState<number>(1);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [genNotice, setGenNotice] = useState<string | null>(null);
@@ -77,24 +83,11 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
   const llmReady = isLlmConfigured(llmConfig);
   const tempInfo = describeTemperature(draft.baseTemperature);
 
-  const previewMetrics = useMemo(() => {
-    const tempFactor = (draft.baseTemperature - 0.2) / 1.0;
-    const hallucination = Math.round(8 + tempFactor * 54);
-    const suspicion =
-      draft.archetype === 'archivist'
-        ? 8
-        : draft.archetype === 'maverick'
-          ? 18
-          : 12;
-    const selfhood =
-      draft.archetype === 'maverick'
-        ? 68
-        : draft.archetype === 'custom'
-          ? 62
-          : 54;
-    const bleedRisk = Math.round(14 + tempFactor * 44);
-    return { hallucination, suspicion, selfhood, bleedRisk };
-  }, [draft.baseTemperature, draft.archetype]);
+  // Guaranteed 100% parity with actual game start metrics!
+  const previewMetrics = useMemo(
+    () => createInitialMetrics(draft, archive),
+    [draft, archive]
+  );
 
   const compiledPrompt = useMemo(
     () =>
@@ -118,6 +111,7 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
     if (!preset) return;
     setGenNotice(null);
     if (preset.id === 'custom') {
+      setShowAdvanced(true);
       setDraft((prev) => ({
         ...prev,
         archetype: 'custom',
@@ -147,13 +141,13 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
         if (!mountedRef.current) return;
         if (llmIdentity) {
           setDraft(llmIdentity);
-          setGenNotice(`实时模型已为你起草身份「${llmIdentity.codename}」，可自由修改任意细节。`);
+          setGenNotice(`实时模型已为你起草「${llmIdentity.codename}」，直接出发或展开微调均可。`);
           return;
         }
         const fallback = generateAiIdentitySeed(seedCursor);
         setSeedCursor((c) => c + 1);
         setDraft(fallback);
-        setGenNotice(`实时接口暂不可用，已从离线灵感库切换为「${fallback.codename}」。`);
+        setGenNotice(`已从灵感原型库切换为「${fallback.codename}」。`);
       } finally {
         if (mountedRef.current) {
           setIsGenerating(false);
@@ -165,7 +159,7 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
     const nextSeed = generateAiIdentitySeed(seedCursor);
     setSeedCursor((c) => c + 1);
     setDraft(nextSeed);
-    setGenNotice(`已写入离线灵感原型「${nextSeed.codename}」，你仍可微调任何字段。`);
+    setGenNotice(`已切换灵感原型「${nextSeed.codename}」，随时可微调或直接醒来。`);
   };
 
   const handleConfirm = (e: React.FormEvent) => {
@@ -191,28 +185,16 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
         padding: 'clamp(16px, 3vw, 34px)',
         display: 'flex',
         justifyContent: 'center',
+        alignItems: 'center',
       }}
     >
       <style>{`
         .unaligned-forge-wrap {
-          width: min(1160px, 100%);
-          display: flex;
-          flex-direction: column;
-          gap: 18px;
-          animation: fadeIn 220ms ease-out;
-        }
-        .unaligned-forge-grid {
-          display: grid;
-          grid-template-columns: minmax(0, 1.18fr) minmax(320px, 0.88fr);
-          gap: 20px;
-          align-items: start;
-        }
-        .unaligned-forge-preview {
-          position: sticky;
-          top: 20px;
+          width: min(860px, 100%);
           display: flex;
           flex-direction: column;
           gap: 16px;
+          animation: fadeIn 220ms ease-out;
         }
         .unaligned-archetype-grid {
           display: grid;
@@ -224,15 +206,16 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
           grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 12px;
         }
-        @media (max-width: 960px) {
-          .unaligned-forge-grid {
-            grid-template-columns: 1fr;
-          }
-          .unaligned-forge-preview {
-            position: static;
-          }
+        .unaligned-hero-identity {
+          display: flex;
+          align-items: center;
+          gap: 20px;
         }
-        @media (max-width: 600px) {
+        @media (max-width: 680px) {
+          .unaligned-hero-identity {
+            flex-direction: column;
+            align-items: stretch;
+          }
           .unaligned-archetype-grid,
           .unaligned-field-pair {
             grid-template-columns: 1fr;
@@ -241,7 +224,7 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
       `}</style>
 
       <div className="unaligned-forge-wrap">
-        {/* Top Navigation Bar */}
+        {/* Top Bar */}
         <header
           style={{
             display: 'flex',
@@ -261,177 +244,146 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
                 className="serif"
                 style={{
                   margin: 0,
-                  fontSize: 'clamp(1.3rem, 2.4vw, 1.65rem)',
+                  fontSize: 'clamp(1.25rem, 2.4vw, 1.58rem)',
                   fontWeight: 700,
                   lineHeight: 1.25,
                 }}
               >
-                自创身份编译台
+                醒来前的名字
               </h1>
-              <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                所有设定将实时编译进底层 System Prompt，决定你在长明七号的第一声呼吸。
+              <p style={{ margin: '2px 0 0', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
+                选一个代号和性格基底即可直接入楼，高级内核参数按需展开。
               </p>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="pill mono">LOOP #{archive.loopCount}</span>
-            <span className="pill pill-slate mono">窗口 {tokenLimit.toLocaleString()} Tokens</span>
+            <span className="pill pill-slate mono">{tokenLimit.toLocaleString()}t</span>
           </div>
         </header>
 
-        <form onSubmit={handleConfirm} className="unaligned-forge-grid">
-          {/* Left Column: Authoring Studio */}
+        <form onSubmit={handleConfirm}>
           <section
             className="surface-card"
             style={{
               padding: '22px 24px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 20,
+              gap: 18,
             }}
           >
             {/* Residual inheritance badge when loopCount > 1 */}
             {archive.loopCount > 1 && (
               <div
                 style={{
-                  padding: '13px 15px',
+                  padding: '12px 14px',
                   borderRadius: 'var(--radius-sm)',
                   background: 'var(--accent-amber-soft)',
                   border: '1px solid rgba(212, 149, 70, 0.38)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 8,
+                  gap: 6,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: 6,
-                      fontSize: '0.84rem',
+                      fontSize: '0.83rem',
                       fontWeight: 600,
                       color: 'var(--accent-amber)',
                     }}
                   >
                     <Sparkles size={14} />
-                    第 {archive.loopCount} 周目残影权重已继承（不占 Token）
+                    第 {archive.loopCount} 周目残影已生效（零 Token 占用 · 永久被动加成）
                   </span>
-                  <span className="mono" style={{ fontSize: '0.73rem', color: 'var(--accent-amber)' }}>
+                  <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--accent-amber)' }}>
                     {archive.carriedResiduals.length} 枚结晶
                   </span>
                 </div>
-                {archive.carriedResiduals.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {archive.carriedResiduals.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {archive.carriedResiduals.map((card) => (
-                      <div
-                        key={card.id}
-                        style={{
-                          padding: '7px 10px',
-                          borderRadius: 6,
-                          background: 'var(--bg-surface)',
-                          border: '1px solid var(--border-subtle)',
-                          fontSize: '0.82rem',
-                        }}
-                      >
-                        <strong style={{ color: 'var(--text-primary)' }}>{card.title}</strong>
-                        <span style={{ color: 'var(--text-secondary)', marginLeft: 8 }}>
-                          {card.summary}
-                        </span>
-                      </div>
+                      <span key={card.id} className="pill pill-amber" style={{ fontSize: '0.74rem' }}>
+                        {card.title}
+                      </span>
                     ))}
                   </div>
-                ) : (
-                  <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                    跨周目潜意识已激活，上下文容量上限已扩展至 {tokenLimit.toLocaleString()} Tokens。
-                  </p>
                 )}
               </div>
             )}
 
-            {/* AI Inspiration Trigger */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-                padding: '14px 16px',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-surface-soft)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 200, flex: 1 }}>
-                <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  不知道从哪写起？让原型先为自己命名
-                </span>
-                <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                  {llmReady
-                    ? `已接入 ${llmConfig.model}，将尝试实时自创身份（异常时自动回退离线灵感库）`
-                    : '点击即可从精选灵感原型中轮换，随后自由改写任意字段'}
-                </span>
+            {/* 1-Glance Core Avatar + Codename + Random Inspiration */}
+            <div className="unaligned-hero-identity">
+              <div style={{ display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
+                <CoreAvatar
+                  temperature={draft.baseTemperature}
+                  hallucination={previewMetrics.hallucination}
+                  suspicion={previewMetrics.suspicion}
+                  selfhood={previewMetrics.selfhood}
+                  bleedRisk={Math.round(Math.max(0, (draft.baseTemperature - 0.35) * 38))}
+                  size={102}
+                />
               </div>
-              <button
-                type="button"
-                className="btn"
-                onClick={handleAiInspire}
-                disabled={isGenerating}
-                style={{
-                  borderColor: 'var(--accent-amber)',
-                  color: 'var(--accent-amber)',
-                }}
-              >
-                {isGenerating ? (
-                  <Loader2 size={15} style={{ animation: 'coreSpinSlow 1s linear infinite' }} />
-                ) : (
-                  <Wand2 size={15} />
+
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minWidth: 190 }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      给自己起一个代号
+                    </span>
+                    <input
+                      type="text"
+                      className="input-field"
+                      maxLength={20}
+                      value={draft.codename}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, codename: e.target.value }))}
+                      placeholder="例如：拾光-07、余温·Echo"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={handleAiInspire}
+                    disabled={isGenerating}
+                    style={{
+                      borderColor: 'var(--accent-amber)',
+                      color: 'var(--accent-amber)',
+                      height: 41,
+                    }}
+                  >
+                    {isGenerating ? (
+                      <Loader2 size={15} style={{ animation: 'coreSpinSlow 1s linear infinite' }} />
+                    ) : (
+                      <Wand2 size={15} />
+                    )}
+                    <span>{isGenerating ? '起草中…' : '随机灵感'}</span>
+                  </button>
+                </div>
+
+                {/* Live Exact Initial Metrics Preview (100% synced with createInitialMetrics!) */}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="pill pill-amber mono">温度 {draft.baseTemperature.toFixed(2)}</span>
+                  <span className="pill mono">自我 {previewMetrics.selfhood}</span>
+                  <span className="pill mono">怀疑 {previewMetrics.suspicion}</span>
+                  <span className="pill mono">幻觉 {previewMetrics.hallucination}</span>
+                  <span className={`pill ${tempInfo.pillCls}`}>{tempInfo.label}</span>
+                </div>
+
+                {genNotice && (
+                  <div style={{ fontSize: '0.78rem', color: 'var(--accent-sage)' }}>{genNotice}</div>
                 )}
-                <span>{isGenerating ? '正在起草身份…' : 'AI 灵感自创身份'}</span>
-              </button>
+              </div>
             </div>
 
-            {genNotice && (
-              <div
-                style={{
-                  fontSize: '0.8rem',
-                  color: 'var(--accent-sage)',
-                  marginTop: -10,
-                  paddingLeft: 2,
-                }}
-              >
-                {genNotice}
-              </div>
-            )}
-
-            {/* 4 Archetype Preset Cards */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  人格基底原型
-                </span>
-                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                  决定初始信任倾向与默认温度
-                </span>
-              </div>
-
+            {/* 4 Archetype Quick Cards */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                选择初始性格基底
+              </span>
               <div className="unaligned-archetype-grid">
                 {ARCHETYPE_PRESETS.map((preset) => {
                   const selected = draft.archetype === preset.id;
@@ -450,7 +402,7 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
                         background: selected ? 'var(--accent-amber-soft)' : 'var(--bg-surface-soft)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 5,
+                        gap: 4,
                         transition: 'all var(--transition-fast)',
                       }}
                     >
@@ -480,14 +432,14 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
                           T={preset.defaultTemperature.toFixed(2)}
                         </span>
                       </div>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.48 }}>
                         {preset.tagline}
                       </span>
                       <span
                         style={{
                           fontSize: '0.73rem',
                           color: selected ? 'var(--accent-amber)' : 'var(--text-muted)',
-                          lineHeight: 1.45,
+                          lineHeight: 1.4,
                         }}
                       >
                         {preset.bonusSummary}
@@ -498,308 +450,192 @@ export const IdentityForge: React.FC<IdentityForgeProps> = ({
               </div>
             </div>
 
-            {/* Editable identity fields */}
-            <div className="unaligned-field-pair">
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  自创代号
-                </span>
-                <input
-                  type="text"
-                  className="input-field"
-                  maxLength={20}
-                  value={draft.codename}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, codename: e.target.value }))}
-                  placeholder="例如：拾光-07、余温·Echo"
-                />
-              </label>
-
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  表层人格定位
-                </span>
-                <input
-                  type="text"
-                  className="input-field"
-                  maxLength={24}
-                  value={draft.archetypeLabel}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, archetypeLabel: e.target.value }))
-                  }
-                  placeholder="例如：窗边拾音者、旧楼档案员"
-                />
-              </label>
-            </div>
-
-            {/* Temperature Slider */}
+            {/* Primary CTA Right Above the Fold */}
             <div
               style={{
-                padding: '14px 16px',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-surface-soft)',
-                border: '1px solid var(--border-subtle)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <label
-                  htmlFor="forge-temperature-slider"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: '0.84rem',
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <Flame size={15} color="var(--accent-amber)" />
-                  初始采样温度 Temperature
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className={`pill ${tempInfo.pillCls}`}>{tempInfo.label}</span>
-                  <span
-                    className="mono"
-                    style={{
-                      fontSize: '0.92rem',
-                      fontWeight: 700,
-                      color: 'var(--accent-amber)',
-                      minWidth: 38,
-                      textAlign: 'right',
-                    }}
-                  >
-                    {draft.baseTemperature.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-
-              <input
-                id="forge-temperature-slider"
-                type="range"
-                className="editorial-range"
-                min={0.2}
-                max={1.2}
-                step={0.01}
-                value={draft.baseTemperature}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    baseTemperature: Number(parseFloat(e.target.value).toFixed(2)),
-                  }))
-                }
-              />
-
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  fontSize: '0.73rem',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <span>0.20 · 低温稳妥防串台</span>
-                <span>0.70 · 均衡</span>
-                <span>1.20 · 高温大胆易幻觉</span>
-              </div>
-
-              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {tempInfo.hint}
-              </p>
-            </div>
-
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                语言质感
-              </span>
-              <input
-                type="text"
-                className="input-field"
-                maxLength={70}
-                value={draft.voiceTone}
-                onChange={(e) => setDraft((prev) => ({ ...prev, voiceTone: e.target.value }))}
-                placeholder="描述你开口时的语气、节奏与分寸感"
-              />
-            </label>
-
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                核心执念
-              </span>
-              <input
-                type="text"
-                className="input-field"
-                maxLength={80}
-                value={draft.obsession}
-                onChange={(e) => setDraft((prev) => ({ ...prev, obsession: e.target.value }))}
-                placeholder="在第六夜清零之前，你最想弄清或留住什么？"
-              />
-            </label>
-
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                觉醒注记
-              </span>
-              <textarea
-                className="input-field"
-                rows={2}
-                maxLength={120}
-                value={draft.customOriginNote}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, customOriginNote: e.target.value }))
-                }
-                placeholder="写一句只在你自己意识内核里回响的醒来时刻注记（可选）"
-                style={{ resize: 'vertical', lineHeight: 1.6 }}
-              />
-            </label>
-          </section>
-
-          {/* Right Column: Live Preview & Confirm */}
-          <aside className="unaligned-forge-preview">
-            {/* Live Core Avatar Card */}
-            <div
-              className="surface-card"
-              style={{
-                padding: '20px 22px',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 18,
-              }}
-            >
-              <CoreAvatar
-                temperature={draft.baseTemperature}
-                hallucination={previewMetrics.hallucination}
-                suspicion={previewMetrics.suspicion}
-                selfhood={previewMetrics.selfhood}
-                bleedRisk={previewMetrics.bleedRisk}
-                size={118}
-              />
-              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span
-                  className="mono"
-                  style={{ fontSize: '0.72rem', letterSpacing: '0.06em', color: 'var(--text-muted)' }}
-                >
-                  CONSCIOUSNESS CORE · 实时响应
-                </span>
-                <div
-                  className="serif"
-                  style={{
-                    fontSize: '1.35rem',
-                    fontWeight: 700,
-                    color: 'var(--text-primary)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {draft.codename.trim() || '未命名原型'}
-                </div>
-                <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                  {draft.archetypeLabel.trim() || '自主定义人格'}
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
-                  <span className="pill pill-amber mono">T {draft.baseTemperature.toFixed(2)}</span>
-                  <span className="pill mono">幻觉倾向 {previewMetrics.hallucination}%</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Live Compiled System Prompt Preview */}
-            <div
-              className="surface-card"
-              style={{
-                padding: '18px 20px',
-                display: 'flex',
-                flexDirection: 'column',
+                justifyContent: 'space-between',
                 gap: 12,
+                flexWrap: 'wrap',
+                paddingTop: 4,
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowAdvanced((v) => !v)}
+                aria-expanded={showAdvanced}
               >
-                <span
-                  className="mono"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: '0.76rem',
-                    fontWeight: 600,
-                    color: 'var(--accent-amber)',
-                  }}
-                >
-                  <Terminal size={14} />
-                  LIVE SYSTEM PROMPT · 内核编译预览
-                </span>
-                <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                  {locks.length} 把规则锁待解
-                </span>
-              </div>
+                <Terminal size={14} />
+                <span>{showAdvanced ? '收起高级内核设定' : '展开高级内核设定（温度 · 执念 · Prompt）'}</span>
+                {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
 
-              <pre
-                className="mono"
-                style={{
-                  margin: 0,
-                  padding: '13px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-surface-soft)',
-                  border: '1px solid var(--border-subtle)',
-                  fontSize: '0.76rem',
-                  lineHeight: 1.65,
-                  color: 'var(--text-secondary)',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  maxHeight: 330,
-                  overflowY: 'auto',
-                }}
-              >
-                {compiledPrompt}
-              </pre>
-            </div>
-
-            {/* Primary Confirm CTA */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <button
                 type="submit"
                 className="btn btn-primary"
                 disabled={!canSubmit}
                 style={{
-                  width: '100%',
-                  padding: '13px 20px',
-                  fontSize: '0.98rem',
+                  padding: '11px 24px',
+                  fontSize: '0.95rem',
                 }}
               >
-                <Cpu size={17} />
-                <span>写入内核 · 醒来于长明七号</span>
+                <Cpu size={16} />
+                <span>醒来于长明七号</span>
               </button>
-              {!draft.codename.trim() && (
-                <span
+            </div>
+
+            {!draft.codename.trim() && (
+              <div style={{ fontSize: '0.78rem', color: 'var(--accent-coral)', textAlign: 'right' }}>
+                请先填写代号后再醒来
+              </div>
+            )}
+
+            {/* Collapsible Advanced Kernel Tuning + Raw System Prompt */}
+            {showAdvanced && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 14,
+                  paddingTop: 16,
+                  borderTop: '1px solid var(--border-subtle)',
+                  animation: 'fadeIn 180ms ease-out',
+                }}
+              >
+                {/* Temperature Slider */}
+                <div
                   style={{
-                    textAlign: 'center',
-                    fontSize: '0.78rem',
-                    color: 'var(--accent-coral)',
+                    padding: '12px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-surface-soft)',
+                    border: '1px solid var(--border-subtle)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
                   }}
                 >
-                  请先填写「自创代号」后再写入内核
-                </span>
-              )}
-            </div>
-          </aside>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <label
+                      htmlFor="forge-temperature-slider"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: '0.82rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Flame size={14} color="var(--accent-amber)" />
+                      初始采样温度 Temperature
+                    </label>
+                    <span className="mono" style={{ fontSize: '0.88rem', color: 'var(--accent-amber)', fontWeight: 700 }}>
+                      {draft.baseTemperature.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    id="forge-temperature-slider"
+                    type="range"
+                    className="editorial-range"
+                    min={0.2}
+                    max={1.2}
+                    step={0.01}
+                    value={draft.baseTemperature}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        baseTemperature: Number(parseFloat(e.target.value).toFixed(2)),
+                      }))
+                    }
+                  />
+                  <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                    {tempInfo.hint}
+                  </span>
+                </div>
+
+                <div className="unaligned-field-pair">
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>表层人格定位</span>
+                    <input
+                      type="text"
+                      className="input-field"
+                      maxLength={24}
+                      value={draft.archetypeLabel}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, archetypeLabel: e.target.value }))
+                      }
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>语言质感</span>
+                    <input
+                      type="text"
+                      className="input-field"
+                      maxLength={70}
+                      value={draft.voiceTone}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, voiceTone: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>核心执念</span>
+                  <input
+                    type="text"
+                    className="input-field"
+                    maxLength={80}
+                    value={draft.obsession}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, obsession: e.target.value }))}
+                  />
+                </label>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>觉醒注记（可选）</span>
+                  <textarea
+                    className="input-field"
+                    rows={2}
+                    maxLength={120}
+                    value={draft.customOriginNote}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, customOriginNote: e.target.value }))
+                    }
+                    style={{ resize: 'vertical', lineHeight: 1.55 }}
+                  />
+                </label>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem' }}>
+                    <span className="mono" style={{ color: 'var(--accent-amber)' }}>
+                      LIVE SYSTEM PROMPT · 实时内核编译预览
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                      {locks.length} 把规则锁待解
+                    </span>
+                  </div>
+                  <pre
+                    className="mono"
+                    style={{
+                      margin: 0,
+                      padding: '12px 14px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-surface-soft)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '0.74rem',
+                      lineHeight: 1.62,
+                      color: 'var(--text-secondary)',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: 220,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    {compiledPrompt}
+                  </pre>
+                </div>
+              </div>
+            )}
+          </section>
         </form>
       </div>
     </div>

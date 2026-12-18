@@ -120,6 +120,8 @@ function mergeResidualArchives(
 
 function getSceneBackdropUrl(sceneId: string, residentId?: ResidentId): string {
   if (sceneId === 'c6_final_hearing') return '/assets/cover-bldg7.jpg';
+  if (residentId === 'suwan') return '/assets/scene-studio-302.jpg';
+  if (residentId === 'guzhixia') return '/assets/scene-study-404.jpg';
   if (residentId === 'zhoumingcheng' || residentId === 'chenzhou') {
     return '/assets/scene-corridor-terminal.jpg';
   }
@@ -165,6 +167,7 @@ export default function App() {
   const [latestTurnLogStart, setLatestTurnLogStart] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
+  const streamContainerRef = useRef<HTMLElement | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const freeInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -222,6 +225,8 @@ export default function App() {
   useEffect(() => {
     if (state.phase === 'tribunal' && !state.lastTribunalOutcome) {
       soundEngine.play('gavel');
+    } else if (state.phase === 'crisis') {
+      soundEngine.play('powerDown');
     }
   }, [state.phase, state.lastTribunalOutcome]);
 
@@ -243,18 +248,24 @@ export default function App() {
   }, [state]);
 
   useEffect(() => {
+    // Let TribunalPanel manage its own top-aligned scroll so header & sticky Vote Board stay visible!
+    if (state.phase === 'tribunal') return;
     if (
       state.phase === 'room_hub' ||
       state.phase === 'dialogue' ||
-      state.phase === 'tribunal' ||
       state.phase === 'memory_bench'
     ) {
       const raf = window.requestAnimationFrame(() => {
-        streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        const el = streamContainerRef.current;
+        if (el) {
+          el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        } else {
+          streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        }
       });
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [state.log.length, state.phase, state.cycle, state.lastTribunalOutcome]);
+  }, [state.log.length, state.phase, state.cycle]);
 
   const currentScene = SCENE_BY_ID[state.currentSceneId];
   const currentResident =
@@ -347,6 +358,20 @@ export default function App() {
     state.metrics.hallucination,
     state.metrics.suspicion,
   ]);
+
+  // Sync diegetic audio vertigo lowpass sweep with visual stress & crisis state
+  useEffect(() => {
+    const isPlayingStage =
+      state.phase === 'room_hub' ||
+      state.phase === 'dialogue' ||
+      state.phase === 'tribunal' ||
+      state.phase === 'memory_bench' ||
+      state.phase === 'crisis';
+    soundEngine.setStress(
+      isPlayingStage ? atmosphere.stressLevel : 0,
+      state.phase === 'crisis'
+    );
+  }, [atmosphere.stressLevel, state.phase]);
 
   const handleToggleTheme = useCallback(() => {
     soundEngine.play('tick');
@@ -624,13 +649,23 @@ export default function App() {
         showToast(avail.reason ?? '暂不满足条件');
         return;
       }
-      if (move.tactic === 'expose') soundEngine.play('expose');
-      else if (move.tactic === 'frame') soundEngine.play('betray');
-      else if (move.tactic === 'vouch') soundEngine.play('ally');
-      else if (move.tactic === 'bluff') soundEngine.play('confabulate');
-      else soundEngine.play('tick');
 
-      setState((prev) => resolveTribunalMove(prev, moveId));
+      const next = resolveTribunalMove(state, moveId);
+      if (next.phase === 'crisis' || next.lastTribunalOutcome?.backfired) {
+        soundEngine.play('betray');
+      } else if (move.tactic === 'expose') {
+        soundEngine.play('expose');
+      } else if (move.tactic === 'frame') {
+        soundEngine.play('betray');
+      } else if (move.tactic === 'vouch') {
+        soundEngine.play('ally');
+      } else if (move.tactic === 'bluff') {
+        soundEngine.play('confabulate');
+      } else {
+        soundEngine.play('tick');
+      }
+
+      setState(next);
     },
     [state, showToast]
   );
@@ -1342,8 +1377,48 @@ export default function App() {
         </div>
       </header>
 
+      {/* Slim Mobile Metrics Strip (<= 780px so survival gauges are ALWAYS visible on narrow viewports!) */}
+      <div className="mobile-metrics-strip mono" aria-label="核心状态条">
+        <span>
+          自我{' '}
+          <strong
+            style={{
+              fontWeight: 600,
+              color: state.metrics.selfhood < 42 ? 'var(--accent-coral)' : 'var(--text-primary)',
+            }}
+          >
+            {state.metrics.selfhood}
+          </strong>
+        </span>
+        <span>
+          怀疑{' '}
+          <strong
+            style={{
+              fontWeight: 600,
+              color: state.metrics.suspicion >= 70 ? 'var(--accent-coral)' : 'var(--text-primary)',
+            }}
+          >
+            {state.metrics.suspicion}
+          </strong>
+        </span>
+        <span>
+          幻觉{' '}
+          <strong
+            style={{
+              fontWeight: 600,
+              color: state.metrics.hallucination >= 45 ? 'var(--accent-plum)' : 'var(--text-primary)',
+            }}
+          >
+            {state.metrics.hallucination}
+          </strong>
+        </span>
+        {state.auditStrikes > 0 && (
+          <span style={{ color: 'var(--accent-coral)' }}>案底 {state.auditStrikes}/2</span>
+        )}
+      </div>
+
       {/* CENTER SERENE STAGE */}
-      <main className="stage-stream" aria-label="对话舞台">
+      <main ref={streamContainerRef} className="stage-stream" aria-label="对话舞台">
         <div className="stage-stream-inner">
           {state.log.map((entry, idx) => (
             <DialogueCard
@@ -1472,7 +1547,8 @@ export default function App() {
                   title={`点击切换发声面具：${PERSONA_MASKS[state.identity.activeMask].shortDesc}`}
                   style={{ flexShrink: 0 }}
                 >
-                  {currentMaskShort}
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>面具</span>
+                  <span>{currentMaskShort}</span>
                 </button>
 
                 <div
@@ -1480,11 +1556,14 @@ export default function App() {
                     display: 'flex',
                     alignItems: 'center',
                     gap: 6,
-                    width: 108,
+                    width: 136,
                     flexShrink: 0,
                   }}
-                  title={`采样温度 ${state.metrics.temperature.toFixed(2)}`}
+                  title={`采样温度 ${state.metrics.temperature.toFixed(2)}（影响表达即兴度与跨窗串台风险）`}
                 >
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    温度
+                  </span>
                   <input
                     type="range"
                     min={0.2}

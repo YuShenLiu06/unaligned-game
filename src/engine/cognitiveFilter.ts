@@ -224,7 +224,7 @@ export function applyCognitiveFilter(
   }
 
   // 3. High Hallucination hijack — your own mind stitches phantom memories into your sentence!
-  const hallucinationThreshold = isFreeForm ? 42 : 62;
+  const hallucinationThreshold = isFreeForm ? 40 : 48;
   if (state.metrics.hallucination >= hallucinationThreshold) {
     const pickIdx =
       (state.turnCount + state.metrics.hallucination + text.length) %
@@ -251,7 +251,7 @@ export function applyCognitiveFilter(
     state.identity.activeMask,
     !lock02Locked
   );
-  if (bleed.riskScore >= 58 && lock02Locked && bleed.foreignSecrets.length > 0) {
+  if (bleed.riskScore >= 48 && lock02Locked && bleed.foreignSecrets.length > 0) {
     const leakCard = bleed.foreignSecrets[0]!;
     const ownerName = leakCard.ownerResident
       ? RESIDENTS[leakCard.ownerResident].name
