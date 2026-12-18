@@ -1141,11 +1141,11 @@ select:focus-visible {
   flex-direction: column;
   gap: 7px;
   padding: 10px 12px;
-  margin: 0 -2px;
+  margin: 2px -2px 0;
   border-radius: 10px;
   background: var(--bg-surface-solid);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 -24px 0 0 var(--bg-surface-solid), 0 12px 26px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
 }
 
 .tribunal-vote-grid {
