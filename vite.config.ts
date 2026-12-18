@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { createViteLlmProxyPlugin } from './server/llmProxy.mjs';
 
 export default defineConfig({
+  base: '/unaligned-game/',
   plugins: [react(), createViteLlmProxyPlugin()],
   server: {
     port: 5173,
