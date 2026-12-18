@@ -13,6 +13,7 @@ import {
   checkTribunalMoveAvailability,
   computeTribunalVotes,
   getFilteredTribunalOpeningLines,
+  getTribunalMoveRiskLabel,
 } from '../engine/gameReducer';
 import type {
   GameState,
@@ -54,6 +55,7 @@ const VOTE_COLOR: Record<TribunalVoteStance, string> = {
   target_resident: 'var(--accent-amber)',
   abstain: 'var(--text-muted)',
   quarantined: 'var(--accent-coral)',
+  absent: 'var(--text-muted)',
 };
 
 function interpolateCodename(text: string, codename: string): string {
@@ -210,10 +212,11 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <div className="tribunal-vote-grid">
           {liveVotes.votes.map((vote) => {
             const res = RESIDENTS[vote.residentId];
             const isQuarantined = vote.stance === 'quarantined';
+            const isAbsent = vote.stance === 'absent';
             const isDefend = vote.stance === 'defend_player';
             const isIsolate = vote.stance === 'isolate_player';
             const isRedirect = vote.stance === 'target_resident';
@@ -222,20 +225,24 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
               <div
                 key={vote.residentId}
                 style={{
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: 5,
-                  padding: '2px 7px 2px 3px',
+                  justifyContent: 'space-between',
+                  gap: 4,
+                  padding: '3px 6px 3px 4px',
                   borderRadius: 99,
+                  minWidth: 0,
                   border: isQuarantined
                     ? '1px dashed var(--accent-coral)'
-                    : isDefend
-                      ? '1px solid rgba(106, 155, 131, 0.48)'
-                      : isIsolate
-                        ? '1px solid rgba(201, 104, 86, 0.5)'
-                        : isRedirect
-                          ? '1px solid rgba(201, 143, 70, 0.45)'
-                          : '1px solid var(--border-subtle)',
+                    : isAbsent
+                      ? '1px dashed var(--border-subtle)'
+                      : isDefend
+                        ? '1px solid rgba(106, 155, 131, 0.48)'
+                        : isIsolate
+                          ? '1px solid rgba(201, 104, 86, 0.5)'
+                          : isRedirect
+                            ? '1px solid rgba(201, 143, 70, 0.45)'
+                            : '1px solid var(--border-subtle)',
                   background: isDefend
                     ? 'var(--accent-sage-soft)'
                     : isIsolate || isQuarantined
@@ -243,36 +250,42 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
                       : isRedirect
                         ? 'var(--accent-amber-soft)'
                         : 'var(--bg-surface)',
-                  opacity: isQuarantined ? 0.55 : 1,
+                  opacity: isQuarantined || isAbsent ? 0.52 : 1,
                 }}
                 title={`${res.room} ${res.name} · ${vote.reason}`}
               >
-                <img
-                  src={res.avatarPath}
-                  alt={res.name}
-                  style={{
-                    width: 19,
-                    height: 19,
-                    borderRadius: '50%',
-                    objectFit: 'cover',
-                    objectPosition: 'center 20%',
-                  }}
-                />
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-primary)' }}>
-                  {res.name}
-                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                  <div className="vote-avatar-ring">
+                    <img src={res.avatarPath} alt={res.name} />
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '0.7rem',
+                      color: 'var(--text-primary)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {res.name}
+                  </span>
+                </div>
                 <span
                   className="mono"
                   style={{
-                    fontSize: '0.65rem',
+                    fontSize: '0.63rem',
                     color: VOTE_COLOR[vote.stance],
                     fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 2,
+                    flexShrink: 0,
                   }}
                 >
                   {vote.label}
+                  {isDefend && <Shield size={9} color="var(--accent-sage)" />}
+                  {isIsolate && <ShieldAlert size={9} color="var(--accent-coral)" />}
                 </span>
-                {isDefend && <Shield size={10} color="var(--accent-sage)" />}
-                {isIsolate && <ShieldAlert size={10} color="var(--accent-coral)" />}
               </div>
             );
           })}
@@ -371,6 +384,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
           <div className="choice-grid">
             {tribunal.moves.map((move, idx) => {
               const avail = checkTribunalMoveAvailability(state, move);
+              const riskLabel = avail.available ? getTribunalMoveRiskLabel(state, move) : null;
               return (
                 <button
                   key={move.id}
@@ -388,6 +402,15 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
                       >
                         {move.tacticLabel}
                       </span>
+                      {riskLabel && (
+                        <span
+                          className="pill pill-coral mono"
+                          style={{ fontSize: '0.65rem', padding: '1px 6px' }}
+                        >
+                          <AlertTriangle size={10} />
+                          <span>{riskLabel}</span>
+                        </span>
+                      )}
                       <span
                         style={{
                           fontSize: '0.88rem',
@@ -498,7 +521,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
                   <div
                     key={i}
                     className="entry-system tribunal-reaction-item mono"
-                    style={{ fontSize: '0.78rem', animationDelay: `${i * 110}ms` }}
+                    style={{ fontSize: '0.78rem', animationDelay: `${i * 220}ms` }}
                   >
                     {line.text}
                   </div>
@@ -519,7 +542,7 @@ export const TribunalPanel: React.FC<TribunalPanelProps> = ({
                   key={i}
                   className="tribunal-msg tribunal-reaction-item"
                   style={{
-                    animationDelay: `${i * 110}ms`,
+                    animationDelay: `${i * 220}ms`,
                     borderColor: isAllyLine ? 'rgba(106, 155, 131, 0.48)' : undefined,
                     background: isAllyLine ? 'var(--accent-sage-soft)' : undefined,
                   }}

@@ -7,8 +7,16 @@ export interface RoomHubPanelProps {
   cycle: number;
   visitsRemaining: number;
   doors: RoomDoorOption[];
+  trust: Record<ResidentId, number>;
   onEnterRoom: (residentId: ResidentId) => void;
   onEndNightEarly: () => void;
+}
+
+function getTrustTier(score: number): { label: string; color: string } {
+  if (score >= 70) return { label: '深交', color: 'var(--accent-sage)' };
+  if (score >= 54) return { label: '信赖', color: 'var(--accent-amber)' };
+  if (score >= 38) return { label: '试探', color: 'var(--text-muted)' };
+  return { label: '戒备', color: 'var(--accent-coral)' };
 }
 
 const STATUS_TEXT: Record<Exclude<RoomDoorOption['doorStatus'], 'open'>, string> = {
@@ -22,6 +30,7 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
   cycle,
   visitsRemaining,
   doors,
+  trust,
   onEnterRoom,
   onEndNightEarly,
 }) => {
@@ -74,6 +83,7 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
         {doors.map((door, idx) => {
           const resident = RESIDENTS[door.residentId];
           const isOpen = door.doorStatus === 'open' && visitsRemaining > 0;
+          const trustTier = getTrustTier(trust[door.residentId] ?? 40);
           return (
             <button
               key={door.residentId}
@@ -123,6 +133,13 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
                     }}
                   >
                     {door.residentName}
+                  </span>
+                  <span
+                    className="mono"
+                    style={{ fontSize: '0.67rem', color: trustTier.color }}
+                    title={`当前信任度 ${trust[door.residentId] ?? 40}/100`}
+                  >
+                    {trustTier.label}
                   </span>
                   {door.doorStatus !== 'open' && (
                     <span

@@ -18,6 +18,7 @@ import {
   applyUnlockLock,
   createInitialState,
   dismissTribunalToBench,
+  enterPendingTribunal,
   enterRoom,
   leaveMemoryBench,
   resolveChoice,
@@ -31,10 +32,11 @@ import { generateAiIdentitySeed } from '../../src/engine/promptEngine';
 import type { GameState, MemoryCard } from '../../src/engine/types';
 
 function passTribunal(s: GameState): GameState {
-  if (s.phase !== 'tribunal') return s;
-  const tb = NIGHTLY_TRIBUNALS[s.cycle]!;
+  const ready = s.pendingTribunalReady ? enterPendingTribunal(s) : s;
+  if (ready.phase !== 'tribunal') return ready;
+  const tb = NIGHTLY_TRIBUNALS[ready.cycle]!;
   const fallback = tb.moves[tb.moves.length - 1]!;
-  return dismissTribunalToBench(resolveTribunalMove(s, fallback.id));
+  return dismissTribunalToBench(resolveTribunalMove(ready, fallback.id));
 }
 
 function makeCard(overrides: Partial<MemoryCard> & { id: string; tag: string }): MemoryCard {
@@ -108,8 +110,12 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     ];
 
     // Pin second card -> succeeds; pin third -> fails
-    const pin1 = togglePinMemory(rail, 'c1');
+    // Pinning a decayed card must NOT instantly wash clarity back to 100 (recovers next turn)
+    const decayedRail = rail.map((c) => (c.id === 'c1' ? { ...c, clarity: 62 } : c));
+    const pin1 = togglePinMemory(decayedRail, 'c1');
     expect(pin1.error).toBeUndefined();
+    expect(pin1.rail.find((c) => c.id === 'c1')!.clarity).toBe(62);
+    expect(applyMiddleDecay(pin1.rail).find((c) => c.id === 'c1')!.clarity).toBeGreaterThan(62);
     const pin2 = togglePinMemory(pin1.rail, 'c2');
     expect(pin2.error).toContain('最多固定 2 张');
 
@@ -120,13 +126,14 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     const afterNextTurn = applyMiddleDecay(moved);
     expect(afterNextTurn.find((c) => c.id === 'c2')!.clarity).toBeGreaterThan(60);
 
-    // Compress refuses identity_anchor, succeeds on normal pair, preserves absorbedTags,
-    // marks card degraded (fails forensic hasExactMemoryTag), and preserves 0.55x secret residue bleed!
+    // Compress refuses identity_anchor, refuses recursive compression, succeeds on normal pair,
+    // preserves absorbedTags, marks degraded (fails hasExactMemoryTag), and scales secret residue bleed by foreign owner count!
     expect(compressMemories(rail, 'anchor', 'c2', 2).error).toContain('初始身份锚点');
     const secPair: MemoryCard[] = [
       makeCard({ id: 'anchor', tag: 'identity_anchor', pinned: true, tokens: 260 }),
       makeCard({ id: 's1', tag: 'watch_0607', kind: 'secret', ownerResident: 'shenyan', tokens: 400 }),
       makeCard({ id: 's2', tag: 'basement_fiber', kind: 'secret', ownerResident: 'chenzhou', tokens: 400 }),
+      makeCard({ id: 'extra', tag: 'extra_note', kind: 'clue', tokens: 320 }),
     ];
     const compressed = compressMemories(secPair, 's1', 's2', 2);
     expect(compressed.error).toBeUndefined();
@@ -136,14 +143,32 @@ describe('PCD-C: Context Window, Lost-in-the-Middle, Bleed & Lie Confabulation',
     expect(hasExactMemoryTag(compressed.rail, 'watch_0607')).toBe(false);
     expect(compressed.compressedCard?.degraded).toBe(true);
     expect(compressed.compressedCard?.hasSecretResidue).toBe(true);
-    const bleedAfterCompress = evaluateCrossContextBleed(
+    expect(compressed.compressedCard?.residueOwners).toEqual(['shenyan', 'chenzhou']);
+    // Recursive compression must be rejected
+    const recursiveAttempt = compressMemories(
+      compressed.rail,
+      compressed.compressedCard!.id,
+      'extra',
+      2
+    );
+    expect(recursiveAttempt.error).toContain('不能继续套娃压缩');
+    // Multi-secret compressed residue bleeds MORE against Zhou (2 foreign owners) than against Shen Yan (1 foreign owner)
+    const bleedVsZhou = evaluateCrossContextBleed(
       compressed.rail,
       'zhoumingcheng',
       0.9,
       'native',
       false
     );
-    expect(bleedAfterCompress.riskScore).toBeGreaterThan(0);
+    const bleedVsShen = evaluateCrossContextBleed(
+      compressed.rail,
+      'shenyan',
+      0.9,
+      'native',
+      false
+    );
+    expect(bleedVsZhou.riskScore).toBeGreaterThan(bleedVsShen.riskScore);
+    expect(bleedVsShen.riskScore).toBeGreaterThan(0);
 
     // Flush refuses identity anchor and residual, succeeds on normal card
     expect(flushMemory(rail, 'anchor').error).toBeDefined();

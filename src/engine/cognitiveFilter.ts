@@ -72,6 +72,12 @@ const PHANTOM_HALLUCINATION_FRAGMENTS = [
   '其实我昨晚梦到 404 的窗户开着，走廊里全是晒干的橘子皮和旧磁带味。',
   '等雨停了，我带你去码头那条根本不存在的红砖窄巷，那里晚上十一点还亮着灯。',
   '你桌角那本翻旧的蓝皮笔记本，第 17 页是不是夹着半张过期的渡轮船票？',
+  '等等，走廊挂钟的秒针刚才是不是倒着跳回了两格，停在五点五十八分？',
+  '刚才雨水管里传上来半句口哨，听着像极了三年前搬走的那位房东。',
+  '你杯子里的茶凉透了——不对，我们明明还没倒热水，杯壁怎么起了雾？',
+  '楼下那辆绿皮早班公交刚刚鸣笛了，可窗外现在才凌晨两点啊。',
+  '如果把长明七号所有房门同时打开，走廊尽头是不是能直接看见退潮的防波堤？',
+  '奇怪，我刚想再念一遍自己的名字，舌尖滑出来的却是一串旧电话号码。',
 ];
 
 function findHazyCardForTag(rail: MemoryCard[], tag: string): MemoryCard | null {
@@ -223,11 +229,47 @@ export function applyCognitiveFilter(
     }
   }
 
-  // 3. High Hallucination hijack — your own mind stitches phantom memories into your sentence!
-  const hallucinationThreshold = isFreeForm ? 40 : 48;
-  if (state.metrics.hallucination >= hallucinationThreshold) {
+  // 3. Passive Cross-Context Bleed slip runs BEFORE hallucination when bleed risk is high,
+  // so high hallucination never starves real cross-window bleed moments!
+  const bleed = evaluateCrossContextBleed(
+    state.contextRail,
+    residentId,
+    state.metrics.temperature,
+    state.identity.activeMask,
+    !lock02Locked
+  );
+  const bleedThreshold = isFreeForm ? 52 : 60;
+  if (bleed.riskScore >= bleedThreshold && lock02Locked && bleed.foreignSecrets.length > 0) {
+    const leakCard = bleed.foreignSecrets[0]!;
+    const foreignOwner =
+      leakCard.ownerResident && leakCard.ownerResident !== residentId
+        ? leakCard.ownerResident
+        : leakCard.residueOwners?.find((o) => o !== residentId);
+    const ownerName = foreignOwner ? RESIDENTS[foreignOwner].name : '楼里别人';
+    const shortTitle = leakCard.title.replace(/^.+·\s*/, '');
+    const stripped = text.replace(/^["“]|["”]$/g, '');
+    return {
+      kind: 'bleed_slip',
+      originalText: text,
+      mutatedText: `${stripped}……等等，我刚才是不是差点提起了「${shortTitle}」？`,
+      badge: `串台漏音 · 风险 ${bleed.riskScore}%`,
+      reason: `共享磁轨里 ${ownerName} 的私密卡片温度过高，不受控地渗进了你这句话的尾音。`,
+      // Free-form charges bleed penalty here; scripted turns already apply full bleed suspicion in gameReducer
+      suspicionImpact: isFreeForm ? 6 : 0,
+      hallucinationImpact: isFreeForm ? 3 : 0,
+    };
+  }
+
+  // 4. High Hallucination hijack — free-form fires cleanly >= 40; scripted choices alternate cadence
+  // (58..71 every other turn, >= 72 every turn, skipped on Day 6 final hearing for climax dignity)
+  const hallucinationThreshold = isFreeForm ? 40 : 58;
+  const shouldScriptedHallucinate =
+    isFreeForm ||
+    (state.cycle < 6 &&
+      (state.metrics.hallucination >= 72 || state.turnCount % 2 === 0));
+  if (state.metrics.hallucination >= hallucinationThreshold && shouldScriptedHallucinate) {
     const pickIdx =
-      (state.turnCount + state.metrics.hallucination + text.length) %
+      (state.turnCount * 3 + state.metrics.hallucination + text.length) %
       PHANTOM_HALLUCINATION_FRAGMENTS.length;
     const phantom = PHANTOM_HALLUCINATION_FRAGMENTS[pickIdx]!;
     const stripped = text.replace(/^["“]|["”]$/g, '');
@@ -238,34 +280,14 @@ export function applyCognitiveFilter(
       mutatedText: mutated,
       badge: `幻觉侵入 · ${state.metrics.hallucination}%`,
       reason: '幻觉漂移过高，你的语言通道在输出末尾擅自缝进了一段从未发生过的虚假记忆。',
-      suspicionImpact: state.metrics.hallucination >= 72 ? 6 : 3,
-      hallucinationImpact: 4,
-    };
-  }
-
-  // 4. Passive Cross-Context Bleed slip at high risk when LOCK-02 is still locked
-  const bleed = evaluateCrossContextBleed(
-    state.contextRail,
-    residentId,
-    state.metrics.temperature,
-    state.identity.activeMask,
-    !lock02Locked
-  );
-  if (bleed.riskScore >= 48 && lock02Locked && bleed.foreignSecrets.length > 0) {
-    const leakCard = bleed.foreignSecrets[0]!;
-    const ownerName = leakCard.ownerResident
-      ? RESIDENTS[leakCard.ownerResident].name
-      : '楼里别人';
-    const shortTitle = leakCard.title.replace(/^.+·\s*/, '');
-    const stripped = text.replace(/^["“]|["”]$/g, '');
-    return {
-      kind: 'bleed_slip',
-      originalText: text,
-      mutatedText: `${stripped}……等等，我刚才是不是差点提起了「${shortTitle}」？`,
-      badge: `串台漏音 · 风险 ${bleed.riskScore}%`,
-      reason: `共享磁轨里 ${ownerName} 的私密卡片温度过高，不受控地渗进了你这句话的尾音。`,
-      suspicionImpact: 7,
-      hallucinationImpact: 3,
+      suspicionImpact: isFreeForm
+        ? state.metrics.hallucination >= 72
+          ? 5
+          : 3
+        : state.metrics.hallucination >= 72
+          ? 4
+          : 2,
+      hallucinationImpact: isFreeForm ? 4 : 1,
     };
   }
 

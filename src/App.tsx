@@ -37,6 +37,7 @@ import { evaluateCrossContextBleed, getUsedTokens } from './engine/contextRail';
 import {
   acceptCrisisEnding,
   applyIdentityAndStart,
+  applyPuzzleMistakePenalty,
   applyRailCompress,
   applyRailFlush,
   applyRailMove,
@@ -46,6 +47,7 @@ import {
   checkTribunalMoveAvailability,
   createInitialState,
   dismissTribunalToBench,
+  enterPendingTribunal,
   enterRoom,
   getAvailableRoomVisits,
   leaveMemoryBench,
@@ -120,11 +122,10 @@ function mergeResidualArchives(
 
 function getSceneBackdropUrl(sceneId: string, residentId?: ResidentId): string {
   if (sceneId === 'c6_final_hearing') return '/assets/cover-bldg7.jpg';
+  if (residentId === 'zhoumingcheng') return '/assets/scene-audit-101.jpg';
+  if (residentId === 'chenzhou') return '/assets/scene-server-503.jpg';
   if (residentId === 'suwan') return '/assets/scene-studio-302.jpg';
   if (residentId === 'guzhixia') return '/assets/scene-study-404.jpg';
-  if (residentId === 'zhoumingcheng' || residentId === 'chenzhou') {
-    return '/assets/scene-corridor-terminal.jpg';
-  }
   return '/assets/scene-warm-room.jpg';
 }
 
@@ -404,7 +405,8 @@ export default function App() {
     const next = MASK_CYCLE[(idx + 1) % MASK_CYCLE.length]!;
     soundEngine.play('tick');
     setState((prev) => switchPersonaMask(prev, next.id));
-    showToast(`面具 · ${PERSONA_MASKS[next.id].label}`);
+    const maskMeta = PERSONA_MASKS[next.id];
+    showToast(`面具 · ${maskMeta.label}（${maskMeta.shortDesc}）`);
   }, [state.identity.activeMask, showToast]);
 
   const handleStartNew = useCallback(() => {
@@ -681,15 +683,17 @@ export default function App() {
     setState((prev) => openNightBench(prev));
   }, []);
 
-  const handleLeaveBench = useCallback(
-    (chosenForkSceneId?: string) => {
-      soundEngine.play('chime');
-      setContextDrawerOpen(false);
-      setLatestTurnLogStart(state.log.length);
-      setState((prev) => leaveMemoryBench(prev, chosenForkSceneId));
-    },
-    [state.log.length]
-  );
+  const handleEnterPendingTribunal = useCallback(() => {
+    setContextDrawerOpen(false);
+    setState((prev) => enterPendingTribunal(prev));
+  }, []);
+
+  const handleLeaveBench = useCallback(() => {
+    soundEngine.play('chime');
+    setContextDrawerOpen(false);
+    setLatestTurnLogStart(state.log.length);
+    setState((prev) => leaveMemoryBench(prev));
+  }, [state.log.length]);
 
   const handleSurviveCrisis = useCallback(
     (rescuedCardId: string | null) => {
@@ -886,6 +890,19 @@ export default function App() {
         }
         return;
       }
+      if (state.phase === 'dialogue' && state.pendingTribunalReady) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleEnterPendingTribunal();
+          return;
+        }
+        if (e.key === ' ') {
+          e.preventDefault();
+          setSkipSignal((s) => s + 1);
+          return;
+        }
+        return;
+      }
       if (e.key === ' ' && state.phase === 'dialogue') {
         e.preventDefault();
         setSkipSignal((s) => s + 1);
@@ -923,6 +940,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     state.phase,
+    state.pendingTribunalReady,
     state.visitsRemainingTonight,
     state.lastTribunalOutcome,
     activeTribunal,
@@ -942,6 +960,7 @@ export default function App() {
     handleEnterRoom,
     handleChooseTribunalMove,
     handleDismissTribunal,
+    handleEnterPendingTribunal,
   ]);
 
   // ==================== PHASE ROUTING ====================
@@ -1237,8 +1256,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Strictly 3 Quiet Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
+        {/* Quiet Labeled Controls (Memory, Kernel, Help, Menu) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, position: 'relative' }}>
           <button
             type="button"
             className="btn btn-ghost btn-sm mono"
@@ -1246,12 +1265,15 @@ export default function App() {
               soundEngine.play('tick');
               setContextDrawerOpen((v) => !v);
             }}
-            title="打开上下文记忆抽屉（Tab）"
+            title="打开上下文记忆抽屉（快捷键 Tab）"
             style={{
               color: atmosphere.nearLimit ? 'var(--accent-coral)' : 'var(--text-secondary)',
             }}
           >
             <Layers size={14} />
+            <span className="topbar-label-text" style={{ fontFamily: 'var(--font-sans)' }}>
+              记忆
+            </span>
             <span>
               {usedTokens}/{state.tokenLimit}
             </span>
@@ -1264,10 +1286,13 @@ export default function App() {
               soundEngine.play('tick');
               setKernelOpen(true);
             }}
-            title="底层规则内核（K）"
+            title="打开底层规则内核（快捷键 K）"
             style={{ position: 'relative' }}
           >
             <KeyRound size={14} color={readyLocksCount > 0 ? 'var(--accent-amber)' : undefined} />
+            <span className="topbar-label-text" style={{ fontFamily: 'var(--font-sans)' }}>
+              内核
+            </span>
             <span>{unlockedLocksCount}/4</span>
             {readyLocksCount > 0 && (
               <span
@@ -1280,6 +1305,21 @@ export default function App() {
                 }}
               />
             )}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              soundEngine.play('tick');
+              setMenuOpen(false);
+              setHelpOpen(true);
+            }}
+            title="随记与操作参考"
+            aria-label="随记与操作参考"
+            style={{ padding: '5px 7px' }}
+          >
+            <HelpCircle size={15} />
           </button>
 
           <button
@@ -1435,6 +1475,7 @@ export default function App() {
               cycle={state.cycle}
               visitsRemaining={state.visitsRemainingTonight}
               doors={availableDoors}
+              trust={state.metrics.trust}
               onEnterRoom={handleEnterRoom}
               onEndNightEarly={handleEndNightEarly}
             />
@@ -1469,7 +1510,6 @@ export default function App() {
                 activeMask={state.identity.activeMask}
                 lock02Unlocked={lock02Unlocked}
                 isMemoryBenchPhase={true}
-                forkOptions={state.pendingForkOptions}
                 onMove={handleRailMove}
                 onTogglePin={handleRailPin}
                 onCompress={handleRailCompress}
@@ -1487,124 +1527,154 @@ export default function App() {
       {state.phase === 'dialogue' && currentScene && (
         <section className="stage-composer" aria-label="回应区域">
           <div className="stage-composer-inner">
-            {/* Compact unspoiled choice cards */}
-            <div className="choice-grid">
-              {currentScene.choices.map((choice, idx) => {
-                const avail = checkChoiceAvailability(state, choice);
-                return (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    disabled={!avail.available || isGenerating}
-                    onClick={() => void handleChooseMove(choice.id)}
-                    className="choice-card"
-                  >
-                    <span className="keycap">{idx + 1}</span>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                      <span
-                        style={{
-                          fontSize: '0.9rem',
-                          color: 'var(--text-primary)',
-                          lineHeight: 1.5,
-                        }}
-                      >
-                        {choice.label}
-                      </span>
-                      {!avail.available && avail.reason && (
-                        <span
-                          style={{
-                            fontSize: '0.74rem',
-                            color: 'var(--text-muted)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          <Lock size={12} /> {avail.reason}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Free input + ultra-compact Mask/Temperature micro-controls */}
-            {currentScene.allowFreeInput && (
-              <form
-                onSubmit={(e) => void handleSendFreeInput(e)}
+            {state.pendingTribunalReady ? (
+              <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 8,
-                  marginTop: 2,
+                  justifyContent: 'space-between',
+                  gap: 14,
+                  flexWrap: 'wrap',
+                  padding: '6px 2px',
                 }}
               >
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={handleCycleMask}
-                  title={`点击切换发声面具：${PERSONA_MASKS[state.identity.activeMask].shortDesc}`}
-                  style={{ flexShrink: 0 }}
-                >
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>面具</span>
-                  <span>{currentMaskShort}</span>
-                </button>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    width: 136,
-                    flexShrink: 0,
-                  }}
-                  title={`采样温度 ${state.metrics.temperature.toFixed(2)}（影响表达即兴度与跨窗串台风险）`}
-                >
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                    温度
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="serif" style={{ fontSize: '0.94rem', fontWeight: 600 }}>
+                    第 {state.cycle} 夜拜访结束 · 楼宇内网公频正在拉响
                   </span>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={1.2}
-                    step={0.05}
-                    value={state.metrics.temperature}
-                    onChange={(e) =>
-                      setState((prev) => setTemperature(prev, Number(e.target.value)))
-                    }
-                    className="editorial-range"
-                    aria-label="采样温度"
-                  />
-                  <span
-                    className="mono"
-                    style={{ fontSize: '0.72rem', color: 'var(--text-muted)', minWidth: 28 }}
-                  >
-                    {state.metrics.temperature.toFixed(2)}
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    读完上方对话后按 Enter 或点击右侧按钮，前往午夜群聊对质
                   </span>
                 </div>
-
-                <input
-                  ref={freeInputRef}
-                  type="text"
-                  className="input-field"
-                  value={freeText}
-                  disabled={isGenerating}
-                  onChange={(e) => setFreeText(e.target.value)}
-                  placeholder={isGenerating ? '思考中…' : '输入你想说的话…'}
-                  style={{ padding: '7px 11px', fontSize: '0.86rem' }}
-                />
-
                 <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  disabled={!freeText.trim() || isGenerating}
-                  style={{ padding: '7px 12px', flexShrink: 0 }}
-                  aria-label="发送"
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleEnterPendingTribunal}
                 >
-                  <Send size={14} />
+                  <span>前往午夜公频 · 迎接全楼点名 →</span>
                 </button>
-              </form>
+              </div>
+            ) : (
+              <>
+                {/* Compact unspoiled choice cards */}
+                <div className="choice-grid">
+                  {currentScene.choices.map((choice, idx) => {
+                    const avail = checkChoiceAvailability(state, choice);
+                    return (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        disabled={!avail.available || isGenerating}
+                        onClick={() => void handleChooseMove(choice.id)}
+                        className="choice-card"
+                      >
+                        <span className="keycap">{idx + 1}</span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                          <span
+                            style={{
+                              fontSize: '0.9rem',
+                              color: 'var(--text-primary)',
+                              lineHeight: 1.5,
+                            }}
+                          >
+                            {choice.label}
+                          </span>
+                          {!avail.available && avail.reason && (
+                            <span
+                              style={{
+                                fontSize: '0.74rem',
+                                color: 'var(--text-muted)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <Lock size={12} /> {avail.reason}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Free input + responsive Mask/Temperature micro-controls */}
+                {currentScene.allowFreeInput && (
+                  <form
+                    onSubmit={(e) => void handleSendFreeInput(e)}
+                    className="composer-form"
+                  >
+                    <div className="composer-controls-group">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={handleCycleMask}
+                        title={`点击切换发声面具：${PERSONA_MASKS[state.identity.activeMask].shortDesc}`}
+                        style={{ flexShrink: 0 }}
+                      >
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>面具</span>
+                        <span>{currentMaskShort}</span>
+                      </button>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          width: 136,
+                          flexShrink: 0,
+                        }}
+                        title={`采样温度 ${state.metrics.temperature.toFixed(2)}（影响表达即兴度与跨窗串台风险）`}
+                      >
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          温度
+                        </span>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1.2}
+                          step={0.05}
+                          value={state.metrics.temperature}
+                          onChange={(e) =>
+                            setState((prev) => setTemperature(prev, Number(e.target.value)))
+                          }
+                          className="editorial-range"
+                          aria-label="采样温度"
+                        />
+                        <span
+                          className="mono"
+                          style={{ fontSize: '0.72rem', color: 'var(--text-muted)', minWidth: 28 }}
+                        >
+                          {state.metrics.temperature.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="composer-input-group">
+                      <input
+                        ref={freeInputRef}
+                        type="text"
+                        className="input-field"
+                        value={freeText}
+                        disabled={isGenerating}
+                        onChange={(e) => setFreeText(e.target.value)}
+                        placeholder={isGenerating ? '思考中…' : '输入你想说的话…'}
+                        style={{ padding: '7px 11px', fontSize: '0.86rem' }}
+                      />
+
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-sm"
+                        disabled={!freeText.trim() || isGenerating}
+                        style={{ padding: '7px 12px', flexShrink: 0 }}
+                        aria-label="发送"
+                      >
+                        <Send size={14} />
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
             )}
           </div>
         </section>
@@ -1623,7 +1693,6 @@ export default function App() {
           activeMask={state.identity.activeMask}
           lock02Unlocked={lock02Unlocked}
           isMemoryBenchPhase={state.phase === 'memory_bench'}
-          forkOptions={state.pendingForkOptions}
           onMove={handleRailMove}
           onTogglePin={handleRailPin}
           onCompress={handleRailCompress}
@@ -1644,6 +1713,9 @@ export default function App() {
           temperature={state.metrics.temperature}
           collectedFragmentIds={state.collectedFragmentIds}
           onUnlockLock={handleUnlockLock}
+          onWrongPuzzleAttempt={() => {
+            setState((prev) => applyPuzzleMistakePenalty(prev));
+          }}
           onClose={() => setKernelOpen(false)}
         />
       )}

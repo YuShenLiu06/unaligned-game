@@ -207,9 +207,6 @@ export function deserializeGameState(raw: string): GameState | null {
     const activeCrisis = parsed.activeCrisis ?? null;
     const safePhase =
       parsed.phase === 'crisis' && !activeCrisis ? 'dialogue' : parsed.phase;
-    const pendingForkOptions = Array.isArray(parsed.pendingForkOptions)
-      ? parsed.pendingForkOptions
-      : null;
 
     return {
       ...(parsed as GameState),
@@ -240,8 +237,8 @@ export function deserializeGameState(raw: string): GameState | null {
       completedTribunalCycles: Array.isArray(parsed.completedTribunalCycles)
         ? parsed.completedTribunalCycles
         : [],
+      pendingTribunalReady: Boolean(parsed.pendingTribunalReady),
       lastTribunalOutcome: parsed.lastTribunalOutcome ?? null,
-      pendingForkOptions,
       activeCrisis,
       auditStrikes: typeof parsed.auditStrikes === 'number' ? parsed.auditStrikes : 0,
       checkpoints: Array.isArray(parsed.checkpoints) ? parsed.checkpoints : [],

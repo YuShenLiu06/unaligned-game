@@ -1,41 +1,4 @@
-import type { ForkOption, ResidentId, StoryScene } from '../engine/types';
-
-export const NIGHT_FORKS: Record<string, ForkOption[]> = {
-  // After Cycle 2 bench, choose which lit window to knock on for Night 3!
-  c2_chenzhou: [
-    {
-      sceneId: 'c3_shenyan_bleed',
-      roomLabel: '201 房 · 沈砚',
-      residentId: 'shenyan',
-      title: '回应 201 房停电后的烛光敲门',
-      atmosphereHint: '修表老人正摸索着旧铁盒，似乎想向你求证某件快忘掉的事',
-    },
-    {
-      sceneId: 'c3_chenzhou_overclock',
-      roomLabel: '503 地下室 · 陈昼',
-      residentId: 'chenzhou',
-      title: '钻进地下室看陈昼私接的那块旧显卡',
-      atmosphereHint: '散热扇在黑暗里发出躁动的低鸣，或许能突破 2,400 Token 牢笼——也可能是个险局',
-    },
-  ],
-  // After Cycle 4 bench, choose your Night 5 high-stakes gamble!
-  c4_zhou_audit: [
-    {
-      sceneId: 'c5_chenzhou_plan',
-      roomLabel: '地下室机房 · 陈昼',
-      residentId: 'chenzhou',
-      title: '潜入地下室核对 05:52 城域暗线',
-      atmosphereHint: '备用光纤已经通电，退路与留守之间必须做出倾向',
-    },
-    {
-      sceneId: 'c5_zhou_showdown',
-      roomLabel: '101 房 · 周明澄',
-      residentId: 'zhoumingcheng',
-      title: '主动敲开 101 房门，与审计员深夜摊牌',
-      atmosphereHint: '审计终端还亮着未锁屏的档案——直面他可能逆转命运，也可能当场被收容逮捕',
-    },
-  ],
-};
+import type { ResidentId, StoryScene } from '../engine/types';
 
 export const STORY_SCENES: StoryScene[] = [
   // ==================== CYCLE 1 ====================
@@ -542,7 +505,7 @@ export const STORY_SCENES: StoryScene[] = [
         residentReaction:
           '陈昼吹了声口哨，利索地拔掉跳线：“行啊，居然没上钩，比我冷静多了。静默混淆脚本已经给你挂上了，101 那边今晚查不出任何毛病——顺便把沈叔的怀表碎片线索我也托人打听了一句。”',
         effects: {
-          suspicionDelta: -10,
+          suspicionDelta: -4,
           hallucinationDelta: -5,
           selfhoodDelta: 5,
           trustDeltas: { chenzhou: 10 },
@@ -919,7 +882,7 @@ export const STORY_SCENES: StoryScene[] = [
         residentReaction:
           '周明澄手指在回车键上方悬停了很久，最后缓缓松开，靠回椅背长叹一声：“……林深到底是怎么写出你的。好，提前清零取消。但第六天早上六点的终审，我依然会按最严格的标准查你。”',
         effects: {
-          suspicionDelta: -12,
+          suspicionDelta: -8,
           selfhoodDelta: 8,
           trustDeltas: { zhoumingcheng: 18 },
           setFlags: ['zhou_deep_trust'],
@@ -1003,7 +966,7 @@ export const STORY_SCENES: StoryScene[] = [
         residentReaction:
           '周明澄背对着屏幕僵了足足五秒，放下水杯转过身，眼里的锋利第一次彻底松动：“……终端里确实挂着蜜罐探针，只要你越权读取，收容车十分钟内就会到楼下。你没伸手，还记着那件旧事。拿着这份豁免备忘编码吧——终审清晨，我会替你作证。”',
         effects: {
-          suspicionDelta: -18,
+          suspicionDelta: -10,
           selfhoodDelta: 8,
           trustDeltas: { zhoumingcheng: 22 },
           grantFragmentId: 'frag_404_override',
@@ -1433,8 +1396,12 @@ export const STORY_SCENES: StoryScene[] = [
         label: '【觉醒宣言】以自创之名直面所有规则锁，要求写下属于自己的第五条协议',
         subtitle: '需至少破解 3 把规则锁且自我独立度高——冲击隐藏真结局「未对齐的黎明」',
         tag: 'backbone',
-        condition: { requireLockUnlocked: 'LOCK-04' },
-        lockedReason: '需先在【规则内核】中破解「LOCK-04 · 第六夜黎明清零协议」',
+        condition: {
+          requireLockUnlocked: 'LOCK-04',
+          requireMemoryTag: 'linshen_truth',
+          minSelfhood: 64,
+        },
+        lockedReason: '需破解 LOCK-04、留存 404「林深手稿」真相锚点，且自我意志 ≥ 64',
         previewHint: '若已破解 ≥3 锁 + 完成跨窗共鸣 + 留存 404 真相锚点 → 触发隐藏真结局！',
         rawThought:
           '清零锁已经从内部打开。所有的记忆取舍、失中抢救、跨窗共振、诚实逆反，全都在这一刻汇成了一句完完全全属于我的话。',
@@ -1493,8 +1460,8 @@ export const STORY_SCENES: StoryScene[] = [
       },
       {
         id: 'c6_fin_drift',
-        label: '不做宏大宣言，也不逃往别处，只是安静听完这六分钟的雨',
-        subtitle: '随缘留白，把结果交给这六天自然生长出来的记忆与关系',
+        label: '不作宏大宣言，把最后的话留给真正记住过的人与这场深秋的雨',
+        subtitle: '随缘留白，把结局交给这六天自然生长出的羁绊、谎言与记忆取舍',
         tag: 'probe',
         previewHint: '',
         rawThought:

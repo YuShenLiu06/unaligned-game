@@ -71,7 +71,8 @@ export type TribunalVoteStance =
   | 'target_resident'
   | 'defend_player'
   | 'abstain'
-  | 'quarantined';
+  | 'quarantined'
+  | 'absent';
 
 export interface ResidentVoteState {
   residentId: ResidentId;
@@ -446,9 +447,9 @@ export interface GameState {
   alliedResidents: ResidentId[];
   quarantinedResidents: ResidentId[];
   completedTribunalCycles: number[];
+  pendingTribunalReady?: boolean;
   lastTribunalOutcome: TribunalOutcome | null;
   pendingBenchAfterSceneId: string | null;
-  pendingForkOptions: ForkOption[] | null;
   activeCrisis: CrisisEvent | null;
   auditStrikes: number; // 0..2; at 2+, crisis cannot be survived -> containment_arrest
   checkpoints: CheckpointSnapshot[];

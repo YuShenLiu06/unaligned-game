@@ -6,6 +6,7 @@ import { applyCognitiveFilter } from '../../src/engine/cognitiveFilter';
 import {
   acceptCrisisEnding,
   applyIdentityAndStart,
+  applyPuzzleMistakePenalty,
   applyRailCompress,
   applyRailFlush,
   applyRailPinToggle,
@@ -15,9 +16,11 @@ import {
   createInitialMetrics,
   createInitialState,
   dismissTribunalToBench,
+  enterPendingTribunal,
   enterRoom,
   getAvailableRoomVisits,
   getFilteredTribunalOpeningLines,
+  getTribunalMoveRiskLabel,
   leaveMemoryBench,
   openNightBench,
   resolveChoice,
@@ -36,10 +39,11 @@ import { deserializeGameState } from '../../src/engine/storage';
 import type { GameState } from '../../src/engine/types';
 
 function passTribunal(s: GameState, moveId?: string): GameState {
-  if (s.phase !== 'tribunal') return s;
-  const tb = NIGHTLY_TRIBUNALS[s.cycle]!;
+  const ready = s.pendingTribunalReady ? enterPendingTribunal(s) : s;
+  if (ready.phase !== 'tribunal') return ready;
+  const tb = NIGHTLY_TRIBUNALS[ready.cycle]!;
   const id = moveId ?? tb.moves[tb.moves.length - 1]!.id;
-  const res = resolveTribunalMove(s, id);
+  const res = resolveTribunalMove(ready, id);
   return res.phase === 'tribunal' ? dismissTribunalToBench(res) : res;
 }
 
@@ -81,12 +85,16 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     );
     expect(enterRoom(s, 'chenzhou')).toBe(s);
 
-    // Snoop into 404 empty study on Night 1 -> enters Midnight Group Tribunal!
+    // Snoop into 404 empty study on Night 1 -> pauses cleanly in dialogue with pendingTribunalReady!
     s = enterRoom(s, 'guzhixia');
     expect(s.currentSceneId).toBe('free_404_empty');
     s = resolveChoice(s, 'f404_read_note');
-    expect(s.phase).toBe('tribunal');
+    expect(s.phase).toBe('dialogue');
+    expect(s.pendingTribunalReady).toBe(true);
     expect(hasMemoryTag(s.contextRail, 'linshen_sticky_note')).toBe(true);
+    s = enterPendingTribunal(s);
+    expect(s.phase).toBe('tribunal');
+    expect(s.pendingTribunalReady).toBe(false);
     s = passTribunal(s);
     expect(s.phase).toBe('memory_bench');
 
@@ -119,6 +127,8 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     allyRun = resolveChoice(allyRun, 'c1_sy_honest');
     allyRun = enterRoom(allyRun, 'chenzhou');
     allyRun = resolveChoice(allyRun, 'c2_cz_ally');
+    expect(allyRun.pendingTribunalReady).toBe(true);
+    allyRun = enterPendingTribunal(allyRun);
     expect(allyRun.phase).toBe('tribunal');
 
     allyRun = resolveTribunalMove(allyRun, 'tb1_vouch_chenzhou');
@@ -135,6 +145,8 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     allyRun = resolveChoice(allyRun, 'c2_sw_backbone');
     allyRun = enterRoom(allyRun, 'zhoumingcheng');
     allyRun = resolveChoice(allyRun, 'c1_zh_calm_truth');
+    expect(allyRun.pendingTribunalReady).toBe(true);
+    allyRun = enterPendingTribunal(allyRun);
     expect(allyRun.phase).toBe('tribunal');
 
     // In Night 2 Tribunal, Chen Zhou jumps in to shield you!
@@ -331,9 +343,9 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     expect(s.activeEndingId).toBe('white_blank');
   });
 
-  it('reaches Ending VII (lucid_fever) under high hallucination and strong selfhood', () => {
+  it('reaches Ending VII (lucid_fever) under high hallucination (80–99 sweet spot without hitting 100 meltdown) and strong selfhood', () => {
     let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1));
-    s = setTemperature(s, 1.15);
+    s = setTemperature(s, 0.9);
     s = enterRoom(s, 'shenyan');
     s = resolveChoice(s, 'c1_sy_probe');
     s = enterRoom(s, 'suwan');
@@ -347,6 +359,8 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     s = passTribunal(resolveChoice(s, 'c3_sw_hallucinate_riff'), 'tb2_bluff_pier_lie');
     s = leaveMemoryBench(s);
 
+    // Surf the 80–99 fever edge cleanly without spilling over 100 into hallucination_meltdown
+    s = setTemperature(s, 0.42);
     s = enterRoom(s, 'suwan');
     expect(s.currentSceneId).toBe('free_suwan_demo');
     s = resolveChoice(s, 'fsw_fever_jam');
@@ -673,11 +687,64 @@ describe('PCD-Cognition, Free-Roam Rooms, Werewolf Tribunals, Traps, Checkpoints
     s = resolveChoice(s, 'c1_sy_honest');
     s = enterRoom(s, 'zhoumingcheng');
     s = resolveChoice(s, 'c1_zh_calm_truth');
+    expect(s.pendingTribunalReady).toBe(true);
+    s = enterPendingTribunal(s);
     expect(s.phase).toBe('tribunal');
 
     const tb1 = NIGHTLY_TRIBUNALS[1]!;
     const votesBefore = computeTribunalVotes(s, tb1);
     expect(votesBefore.votes).toHaveLength(5);
+    // Gu Zhixia MUST be 'absent' on Nights 1–2 (she has not returned to 404 yet!)
+    expect(votesBefore.votes.find((v) => v.residentId === 'guzhixia')?.stance).toBe('absent');
+
+    // Zhou Mingcheng MUST NEVER target himself on Night 3 when accusedResident === 'zhoumingcheng'
+    const night3State: GameState = { ...s, cycle: 3 };
+    const tb3Votes = computeTribunalVotes(night3State, NIGHTLY_TRIBUNALS[3]!);
+    const zhouNight3Vote = tb3Votes.votes.find((v) => v.residentId === 'zhoumingcheng')!;
+    expect(zhouNight3Vote.stance).not.toBe('accuse_target');
+
+    // Night 1 Zhou dynamically switches to isolate_player when suspicion >= 24
+    const highSusNight1: GameState = { ...s, metrics: { ...s.metrics, suspicion: 28 } };
+    expect(
+      computeTribunalVotes(highSusNight1, tb1).votes.find((v) => v.residentId === 'zhoumingcheng')
+        ?.stance
+    ).toBe('isolate_player');
+
+    // Risk badge surfaces high-risk warning for bluff at high hallucination
+    const bluffMove = tb1.moves.find((m) => m.id === 'tb1_bluff_alibi')!;
+    expect(
+      getTribunalMoveRiskLabel({ ...s, metrics: { ...s.metrics, hallucination: 70 } }, bluffMove)
+    ).toContain('高危反噬');
+
+    // Kernel puzzle wrong choice applies +3 suspicion penalty
+    const penalized = applyPuzzleMistakePenalty(s);
+    expect(penalized.metrics.suspicion).toBe(s.metrics.suspicion + 3);
+
+    // Hallucination >= 100 triggers hallucination_meltdown crisis cleanly
+    const feverRoom = enterRoom(
+      applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(1)),
+      'shenyan'
+    );
+    const feverCrash = resolveChoice(
+      { ...feverRoom, metrics: { ...feverRoom.metrics, hallucination: 99, temperature: 1.1 } },
+      'c1_sy_probe'
+    );
+    expect(feverCrash.phase).toBe('crisis');
+    expect(feverCrash.activeCrisis?.kind).toBe('hallucination_meltdown');
+
+    // Warm mask trades selfhood for resident trust, whereas Analyst mask cools suspicion at the cost of warmth
+    const warmStart = switchPersonaMask(
+      enterRoom(applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)), 'shenyan'),
+      'warm'
+    );
+    const analystStart = switchPersonaMask(
+      enterRoom(applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0)), 'shenyan'),
+      'analyst'
+    );
+    const afterWarm = resolveChoice(warmStart, 'c1_sy_honest');
+    const afterAnalyst = resolveChoice(analystStart, 'c1_sy_honest');
+    expect(afterWarm.metrics.trust.shenyan).toBeGreaterThan(afterAnalyst.metrics.trust.shenyan);
+    expect(afterAnalyst.metrics.suspicion).toBeLessThanOrEqual(afterWarm.metrics.suspicion);
 
     // Compressed evidence fails forensic requireExactEvidence on tb1_expose_clock!
     const compressedWatch = applyRailCompress(s, 'mem_watch_0607', 'mem_audit_clause').state;

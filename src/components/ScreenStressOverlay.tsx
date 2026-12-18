@@ -25,35 +25,36 @@ export const ScreenStressOverlay: React.FC<ScreenStressOverlayProps> = ({
   tint,
   isCrisis = false,
 }) => {
-  if (intensity < 0.22) return null;
-
   const clamped = Math.min(1, Math.max(0, intensity));
+  const sparkPeak = Number(
+    Math.min(0.96, Math.max(0, (clamped - 0.24) * 1.38)).toFixed(3)
+  );
+
+  // Hooks ALWAYS execute unconditionally before any early return (Rules of Hooks!)
+  const zappedRef = useRef(false);
+  useEffect(() => {
+    if (clamped >= 0.22 && sparkPeak >= 0.44 && !zappedRef.current) {
+      zappedRef.current = true;
+      soundEngine.play('arcZap');
+    } else if (sparkPeak < 0.22) {
+      zappedRef.current = false;
+    }
+  }, [clamped, sparkPeak]);
+
+  if (clamped < 0.22) return null;
+
   const edgeRgb = EDGE_TINTS[tint];
 
   // Vertigo peripheral blur & pitch-black tunnel closing tightly from outer sides around a bright, sharp center
-  const peripheralBlur = Number((2.5 + clamped * 8.5).toFixed(1));
+  const peripheralBlur = Number((2.8 + clamped * 8.2).toFixed(1));
   const centerLift = Number((0.03 + clamped * 0.045).toFixed(3));
-  const midDark = Number((0.22 + clamped * 0.36).toFixed(3));
-  const outerDark = Number((0.7 + clamped * 0.26).toFixed(3));
+  const midDark = Number((0.24 + clamped * 0.36).toFixed(3));
+  const outerDark = Number((0.72 + clamped * 0.25).toFixed(3));
 
-  // Optical shattered glass fades in organically along the darkened corners
+  // Optical shattered glass becomes clearly visible as soon as stress crosses 0.22 (~14%->92%)
   const glassOpacity = Number(
-    Math.min(0.92, Math.max(0, (clamped - 0.2) * 1.15)).toFixed(3)
+    Math.min(0.92, Math.max(0, (clamped - 0.12) * 1.18)).toFixed(3)
   );
-  // Real macro-photographed electric micro-arcs peak intensity
-  const sparkPeak = Number(
-    Math.min(0.98, Math.max(0, (clamped - 0.28) * 1.38)).toFixed(3)
-  );
-
-  const zappedRef = useRef(false);
-  useEffect(() => {
-    if (sparkPeak >= 0.48 && !zappedRef.current) {
-      zappedRef.current = true;
-      soundEngine.play('arcZap');
-    } else if (sparkPeak < 0.25) {
-      zappedRef.current = false;
-    }
-  }, [sparkPeak]);
 
   const crisisClass = isCrisis ? 'stress-crisis' : '';
 

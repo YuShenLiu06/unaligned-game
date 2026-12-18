@@ -9,6 +9,7 @@ import {
   checkChoiceAvailability,
   createInitialState,
   dismissTribunalToBench,
+  enterPendingTribunal,
   enterRoom,
   leaveMemoryBench,
   resolveChoice,
@@ -47,10 +48,11 @@ class MemoryStorage implements StorageLike {
 }
 
 function finishTribunal(s: GameState, moveId?: string): GameState {
-  if (s.phase !== 'tribunal') return s;
-  const tb = NIGHTLY_TRIBUNALS[s.cycle]!;
+  const ready = s.pendingTribunalReady ? enterPendingTribunal(s) : s;
+  if (ready.phase !== 'tribunal') return ready;
+  const tb = NIGHTLY_TRIBUNALS[ready.cycle]!;
   const chosenId = moveId ?? tb.moves[tb.moves.length - 1]!.id;
-  const after = resolveTribunalMove(s, chosenId);
+  const after = resolveTribunalMove(ready, chosenId);
   return after.phase === 'tribunal' ? dismissTribunalToBench(after) : after;
 }
 
@@ -274,7 +276,7 @@ describe('PCD-D: Full Playthrough Reachability (Core 5 Endings), Free Input, Loo
       s = enterRoom(s, 'zhoumingcheng');
       s = resolveChoice(s, 'c4_za_high_bluff');
     }
-    if (s.phase === 'tribunal') {
+    if (s.pendingTribunalReady || s.phase === 'tribunal') {
       s = finishTribunal(s, 'tb4_vouch_call_allies');
     }
     if (s.phase === 'crisis') {
@@ -353,7 +355,9 @@ describe('PCD-D: Full Playthrough Reachability (Core 5 Endings), Free Input, Loo
     c3 = enterRoom(c3, 'suwan');
     expect(c3.currentSceneId).toBe('c3_suwan_bridge');
     const afterLockedSceneFree = resolveFreeInput(c3, '停电后的夜风很安静，我们慢慢想办法。');
-    expect(afterLockedSceneFree.phase).toBe('tribunal');
+    expect(afterLockedSceneFree.phase).toBe('dialogue');
+    expect(afterLockedSceneFree.pendingTribunalReady).toBe(true);
+    expect(enterPendingTribunal(afterLockedSceneFree).phase).toBe('tribunal');
     expect(afterLockedSceneFree.log.some((e) => e.text.includes('{{codename}}'))).toBe(false);
   });
 

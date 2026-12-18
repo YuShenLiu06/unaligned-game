@@ -20,7 +20,6 @@ import {
 } from '../engine/contextRail';
 import type {
   AttentionZone,
-  ForkOption,
   MemoryCard,
   MemoryKind,
   PersonaMaskId,
@@ -35,12 +34,11 @@ export interface ContextRailPanelProps {
   activeMask: PersonaMaskId;
   lock02Unlocked: boolean;
   isMemoryBenchPhase: boolean;
-  forkOptions?: ForkOption[] | null;
   onMove: (cardId: string, dir: 'up' | 'down') => void;
   onTogglePin: (cardId: string) => void;
   onCompress: (idA: string, idB: string) => void;
   onFlush: (cardId: string) => void;
-  onLeaveBench?: (chosenForkSceneId?: string) => void;
+  onLeaveBench?: () => void;
   onCloseDrawer?: () => void;
 }
 
@@ -66,7 +64,6 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
   activeMask,
   lock02Unlocked,
   isMemoryBenchPhase,
-  forkOptions,
   onMove,
   onTogglePin,
   onCompress,
@@ -79,17 +76,15 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [confirmFlushId, setConfirmFlushId] = useState<string | null>(null);
 
+  const isCompressible = (c: MemoryCard) =>
+    c.kind !== 'residual' &&
+    c.kind !== 'compressed' &&
+    c.tag !== 'identity_anchor' &&
+    c.tag !== 'phantom_parasite';
+
   useEffect(() => {
     setSelectedIds((prev) =>
-      prev.filter((id) =>
-        rail.some(
-          (c) =>
-            c.id === id &&
-            c.kind !== 'residual' &&
-            c.tag !== 'identity_anchor' &&
-            c.tag !== 'phantom_parasite'
-        )
-      )
+      prev.filter((id) => rail.some((c) => c.id === id && isCompressible(c)))
     );
   }, [rail]);
 
@@ -102,13 +97,7 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
     [rail]
   );
   const eligibleCompressCount = useMemo(
-    () =>
-      rail.filter(
-        (c) =>
-          c.kind !== 'residual' &&
-          c.tag !== 'identity_anchor' &&
-          c.tag !== 'phantom_parasite'
-      ).length,
+    () => rail.filter(isCompressible).length,
     [rail]
   );
 
@@ -143,12 +132,7 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
   }, [selectedIds, rail]);
 
   const toggleSelectForCompress = (card: MemoryCard) => {
-    if (
-      !compressMode ||
-      card.kind === 'residual' ||
-      card.tag === 'identity_anchor' ||
-      card.tag === 'phantom_parasite'
-    ) {
+    if (!compressMode || !isCompressible(card)) {
       return;
     }
     setSelectedIds((prev) => {
@@ -160,7 +144,7 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, height: '100%' }}>
-      {/* Quiet Bench Action / Branching Night Fork */}
+      {/* Quiet Night Memory Bench Action */}
       {isMemoryBenchPhase && onLeaveBench && (
         <div
           style={{
@@ -174,47 +158,16 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
           }}
         >
           <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)', fontWeight: 500 }}>
-            {forkOptions && forkOptions.length > 0
-              ? '整理好记忆后，选择今晚要回应的门'
-              : '夜深了，决定留住哪些记忆'}
+            夜深了，决定留住哪些记忆
           </div>
-          {forkOptions && forkOptions.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {forkOptions.map((opt) => (
-                <button
-                  key={opt.sceneId}
-                  type="button"
-                  className="choice-card"
-                  onClick={() => onLeaveBench(opt.sceneId)}
-                  style={{ padding: '10px 12px', gap: 6, flexDirection: 'column', alignItems: 'flex-start' }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
-                    <span
-                      className="mono"
-                      style={{ fontSize: '0.74rem', color: 'var(--accent-amber)', fontWeight: 600 }}
-                    >
-                      {opt.roomLabel}
-                    </span>
-                    <span style={{ fontSize: '0.86rem', fontWeight: 500, color: 'var(--text-primary)' }}>
-                      {opt.title}
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                    {opt.atmosphereHint}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => onLeaveBench()}
-              style={{ width: '100%' }}
-            >
-              进入下一夜
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => onLeaveBench()}
+            style={{ width: '100%' }}
+          >
+            进入下一夜
+          </button>
         </div>
       )}
 
@@ -319,7 +272,9 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
           <span style={{ color: 'var(--text-secondary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {lock02Unlocked
               ? '跨窗已解封'
-              : `携他户记忆 · ${bleed.canSmuggleFrom.map((id) => RESIDENTS[id].name).join('、')}`}
+              : bleed.canSmuggleFrom.length > 0
+                ? `携他户记忆 · ${bleed.canSmuggleFrom.map((id) => RESIDENTS[id].name).join('、')}`
+                : '压缩卡残留他户私密气息'}
           </span>
           <span
             className="mono"
@@ -402,7 +357,7 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
                 opacity: isMiddleFading ? Math.max(0.58, card.clarity / 100) : 1,
                 borderColor: isParasite ? 'var(--accent-coral)' : undefined,
                 cursor:
-                  compressMode && !isResidual && !isAnchor && !isParasite
+                  compressMode && isCompressible(card)
                     ? 'pointer'
                     : 'default',
               }}
@@ -475,11 +430,11 @@ export const ContextRailPanel: React.FC<ContextRailPanelProps> = ({
                       onClick={() => onTogglePin(card.id)}
                       title={
                         isParasite
-                          ? '幻觉寄生卡无法置顶（可主动遗忘或折叠清理）'
+                          ? '幻觉寄生卡无法置顶或压缩，请点击右侧垃圾桶主动遗忘清除'
                           : card.pinned
                             ? '取消首端置顶'
                             : canPin
-                              ? '置顶至首端（永不衰减）'
+                              ? '置顶至首端（下回合起停止衰减并自然恢复清晰）'
                               : `最多置顶 ${MAX_PINNED_CARDS} 张`
                       }
                       aria-label={card.pinned ? '取消置顶' : '置顶记忆'}

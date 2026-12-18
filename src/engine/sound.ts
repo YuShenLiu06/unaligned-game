@@ -34,21 +34,54 @@ export const MOOD_LABELS: Record<MusicMood, { title: string; subtitle: string }>
 };
 
 const MOOD_STEP_MS: Record<MusicMood, number> = {
-  title: 1340,
-  calm: 1180,
-  tense: 880,
-  tribunal: 680,
-  ending: 1420,
+  title: 1260,
+  calm: 840, // Authentic 3/4 waltz (~71 BPM) for《潮信》
+  tense: 860,
+  tribunal: 680, // ~88 BPM noir heartbeat
+  ending: 1360,
 };
 
-// Signature upper melodic motifs (Hz, null = intentional half-beat rest / 留白)
+const MOOD_BAR_BEATS: Record<MusicMood, number> = {
+  title: 4,
+  calm: 3, // True 3/4 waltz: strong - soft - half-beat rest (留白)
+  tense: 4,
+  tribunal: 4,
+  ending: 4,
+};
+
+// Signature 4-bar harmonized upper motifs (Hz, null = intentional rest / 留白)
 const MELODIC_MOTIFS: Record<MusicMood, Array<number | null>> = {
-  title: [659.25, null, 554.37, 493.88, 659.25, null, 739.99, 659.25],
-  //《潮信》3-beat waltz motif ("强-弱-半拍留白"): E5 - C5 - (rest) - D5 - G5 - E5 - (rest) - C5
-  calm: [659.25, 523.25, null, 587.33, 783.99, 659.25, null, 523.25],
-  tense: [523.25, null, 466.16, 440.0, null, 392.0, 440.0, null],
-  tribunal: [587.33, 523.25, null, 466.16, 523.25, null, 493.88, 392.0],
-  ending: [659.25, 783.99, 987.77, null, 880.0, 783.99, 659.25, 1046.5],
+  title: [
+    659.25, null, 554.37, 493.88,
+    554.37, null, 493.88, 440.0,
+    659.25, null, 739.99, 659.25,
+    554.37, null, 493.88, null,
+  ],
+  //《潮信》authentic 3/4 waltz ("强-弱-半拍留白") harmonized strictly to Fmaj9 -> Em7 -> Dm9 -> Cmaj9
+  calm: [
+    659.25, 523.25, null, // Fmaj9: E5 - C5 - rest
+    587.33, 493.88, null, // Em7:   D5 - B4 - rest (zero b6 clash!)
+    659.25, 523.25, null, // Dm9:   E5 - C5 - rest
+    783.99, 659.25, null, // Cmaj9: G5 - E5 - rest
+  ],
+  tense: [
+    523.25, null, 440.0, null,
+    466.16, null, 440.0, 392.0,
+    440.0, null, 392.0, null,
+    329.63, null, 392.0, null,
+  ],
+  tribunal: [
+    587.33, 523.25, null, 466.16,
+    523.25, null, 392.0, null,
+    523.25, 466.16, null, 392.0,
+    493.88, null, 392.0, null,
+  ],
+  ending: [
+    659.25, 783.99, 987.77, null,
+    880.0, 783.99, 659.25, null,
+    659.25, 783.99, 880.0, null,
+    783.99, 659.25, 1046.5, null,
+  ],
 };
 
 const RESIDENT_VOICE_PROFILE: Record<
@@ -86,7 +119,7 @@ const PROGRESSIONS: Record<MusicMood, number[][]> = {
   ],
   tribunal: [
     [130.81, 155.56, 196.0, 233.08, 293.66], // Cm9 noir tension
-    [103.83, 155.56, 196.0, 246.94, 293.66], // Abmaj7#11 suspense
+    [103.83, 155.56, 196.0, 261.63, 293.66], // Abmaj7#11 suspense (C4 = 261.63Hz!)
     [174.61, 207.65, 261.63, 311.13, 392.0], // Fm9 interrogation
     [98.0, 146.83, 174.61, 207.65, 261.63], // G7b9sus unresolved
   ],
@@ -110,6 +143,7 @@ class EditorialSoundscapeEngine {
   private cachedRainBuffer: AudioBuffer | null = null;
   private stopFadeTimer: number | null = null;
   private stepTimer: number | null = null;
+  private nextNoteTime = 0;
   private stepIndex = 0;
   private mood: MusicMood = 'title';
   private stressIntensity = 0;
@@ -172,10 +206,8 @@ class EditorialSoundscapeEngine {
     if (this.mood === mood) return;
     this.mood = mood;
     this.stepIndex = 0;
-    if (this.isRunning && this.stepTimer !== null) {
-      window.clearTimeout(this.stepTimer);
-      this.stepTimer = null;
-      this.scheduleNextStep(120);
+    if (this.ctx) {
+      this.nextNoteTime = this.ctx.currentTime + 0.08;
     }
   }
 
@@ -381,85 +413,111 @@ class EditorialSoundscapeEngine {
       // Ignore if context unavailable
     }
 
-    // 2. Dynamic-tempo Generative Rhodes + Melodic Motif + 112Hz Pad Scheduler
-    this.playBarStep();
-    this.scheduleNextStep(MOOD_STEP_MS[this.mood]);
+    // 2. Sample-Accurate Web Audio Lookahead Scheduler (zero timer jitter!)
+    this.nextNoteTime = ctx.currentTime + 0.05;
+    const lookaheadTick = () => {
+      if (!this.isRunning || !this.ctx) return;
+      if (this.ctx.state === 'running' && this.prefs.enabled) {
+        // Recover cleanly after background-tab sleep without burst catch-up
+        if (this.nextNoteTime < this.ctx.currentTime - 0.5) {
+          this.nextNoteTime = this.ctx.currentTime + 0.05;
+        }
+        while (this.nextNoteTime < this.ctx.currentTime + 0.22) {
+          this.scheduleBarStep(this.nextNoteTime);
+          this.nextNoteTime += MOOD_STEP_MS[this.mood] / 1000;
+        }
+      }
+      this.stepTimer = window.setTimeout(lookaheadTick, 75);
+    };
+    lookaheadTick();
   }
 
-  private scheduleNextStep(delayMs: number): void {
-    if (!this.isRunning) return;
-    if (this.stepTimer !== null) {
-      window.clearTimeout(this.stepTimer);
-    }
-    this.stepTimer = window.setTimeout(() => {
-      this.stepTimer = null;
-      if (!this.isRunning) return;
-      this.playBarStep();
-      this.scheduleNextStep(MOOD_STEP_MS[this.mood]);
-    }, delayMs);
-  }
-
-  private playBarStep(): void {
+  private scheduleBarStep(startTime: number): void {
     if (!this.isRunning || !this.prefs.enabled || !this.ctx || this.ctx.state !== 'running') {
       return;
     }
     const prog = PROGRESSIONS[this.mood];
-    const barIdx = Math.floor(this.stepIndex / 4) % prog.length;
-    const beatInBar = this.stepIndex % 4;
+    const beatsPerBar = MOOD_BAR_BEATS[this.mood];
+    const barIdx = Math.floor(this.stepIndex / beatsPerBar) % prog.length;
+    const beatInBar = this.stepIndex % beatsPerBar;
+    const phraseAlt = Math.floor(this.stepIndex / (beatsPerBar * prog.length)) % 2;
+    const velocityBreath = phraseAlt === 1 ? 1.08 : 0.94;
     const chord = prog[barIdx]!;
     const motif = MELODIC_MOTIFS[this.mood];
     const motifNote = motif[this.stepIndex % motif.length];
     const stepSec = MOOD_STEP_MS[this.mood] / 1000;
 
     if (beatInBar === 0) {
-      // Warm sustained low pad bass + lush Rhodes chord bloom on beat 1
-      this.playSubPad(chord[0]! / 2, stepSec * 3.8, this.mood === 'tribunal' ? 0.12 : 0.09);
+      // Beat 1: Warm sustained low pad bass + lush Rhodes chord bloom
+      this.playSubPad(
+        chord[0]! / 2,
+        stepSec * (beatsPerBar - 0.15),
+        (this.mood === 'tribunal' ? 0.12 : 0.09) * velocityBreath,
+        startTime
+      );
       if (this.mood === 'calm' && barIdx % 2 === 0) {
         // Diegetic subtle 112Hz apartment resonance hum (Su Wan's motif)
-        this.playSubPad(112, stepSec * 3.4, 0.035);
+        this.playSubPad(112, stepSec * 2.8, 0.032, startTime);
       }
       chord.slice(0, 4).forEach((freq, i) => {
         this.playRhodesVoice(
           freq,
-          Math.max(1.8, stepSec * 2.7),
-          0.105 - i * 0.012,
+          Math.max(1.6, stepSec * (beatsPerBar - 0.4)),
+          (0.105 - i * 0.012) * velocityBreath,
           (i - 1.5) * 0.18,
-          i * 0.04
+          startTime + i * 0.036
         );
       });
       if (this.mood === 'tribunal') {
-        this.playSubtleHeartbeat();
+        this.playSubtleHeartbeat(startTime);
       }
     } else if (beatInBar === 1) {
       const pick = chord[this.mood === 'tense' ? 2 : 3]!;
-      this.playRhodesVoice(pick, stepSec * 1.6, 0.075, 0.22);
+      this.playRhodesVoice(pick, stepSec * 1.55, 0.072 * velocityBreath, 0.22, startTime);
       if (this.mood === 'tribunal') {
-        this.playSubtleWatchTick();
+        this.playSubtleWatchTick(startTime);
       }
     } else if (beatInBar === 2) {
-      const pick = chord[4] ?? chord[2]!;
-      this.playRhodesVoice(pick, stepSec * 1.9, 0.08, -0.2);
-      if (this.mood === 'tense') {
-        this.playSubtleWatchTick();
-      } else if (this.mood === 'tribunal') {
-        this.playSubtleHeartbeat();
-        this.playSubPad(chord[0]! / 2, stepSec * 1.8, 0.09);
+      if (beatsPerBar === 3) {
+        // True 3/4 waltz beat 3: soft gentle breath chord-tone (留白感)
+        if (phraseAlt === 1 && barIdx % 2 === 1) {
+          this.playRhodesVoice(chord[4] ?? chord[2]!, stepSec * 1.3, 0.048, -0.22, startTime);
+        }
+      } else {
+        const pick = chord[4] ?? chord[2]!;
+        this.playRhodesVoice(pick, stepSec * 1.85, 0.078 * velocityBreath, -0.2, startTime);
+        if (this.mood === 'tense') {
+          this.playSubtleWatchTick(startTime);
+        } else if (this.mood === 'tribunal') {
+          this.playSubtleHeartbeat(startTime);
+          this.playSubPad(chord[0]! / 2, stepSec * 1.75, 0.088, startTime);
+        }
       }
     } else {
-      // Beat 4 breath / bell harmonic
-      if (this.mood === 'ending' || this.stepIndex % 8 === 7) {
+      // Beat 4 breath / passing bell harmonic (4/4 moods)
+      if (this.mood === 'ending' || phraseAlt === 1) {
         const high = (chord[4] ?? chord[3]!) * (this.mood === 'ending' ? 2 : 1);
-        this.playRhodesVoice(high, stepSec * 2.1, 0.068, 0.28);
+        this.playRhodesVoice(high, stepSec * 2.0, 0.062 * velocityBreath, 0.28, startTime);
       }
       if (this.mood === 'tense' || this.mood === 'tribunal') {
-        this.playSubtleWatchTick();
+        this.playSubtleWatchTick(startTime);
       }
     }
 
-    // Play composed upper melody phrase (respects null beats as intentional 留白 rests!)
+    // Composed upper melody phrase (respects null beats as intentional 留白 rests!)
     if (typeof motifNote === 'number') {
-      const leadVol = this.mood === 'tribunal' ? 0.055 : this.mood === 'ending' ? 0.075 : 0.062;
-      this.playLeadBell(motifNote, stepSec * 1.45, leadVol, beatInBar % 2 === 0 ? 0.25 : -0.22);
+      const leadVol =
+        (this.mood === 'tribunal' ? 0.054 : this.mood === 'ending' ? 0.074 : 0.06) *
+        velocityBreath;
+      const octaveLift =
+        phraseAlt === 1 && this.mood === 'calm' && barIdx === 3 && beatInBar === 0 ? 1.0 : 1.0;
+      this.playLeadBell(
+        motifNote * octaveLift,
+        stepSec * 1.4,
+        leadVol,
+        beatInBar % 2 === 0 ? 0.25 : -0.22,
+        startTime + 0.015
+      );
     }
 
     this.stepIndex += 1;
@@ -482,10 +540,15 @@ class EditorialSoundscapeEngine {
     }
   }
 
-  private playSubPad(freq: number, durationSec: number, volume: number): void {
+  private playSubPad(
+    freq: number,
+    durationSec: number,
+    volume: number,
+    startTime?: number
+  ): void {
     const ctx = this.ctx;
     if (!ctx || !this.bgmGain) return;
-    const t0 = ctx.currentTime;
+    const t0 = startTime ?? ctx.currentTime;
     const osc = ctx.createOscillator();
     const lp = ctx.createBiquadFilter();
     const env = ctx.createGain();
@@ -494,7 +557,7 @@ class EditorialSoundscapeEngine {
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(340, t0);
     env.gain.setValueAtTime(0.0001, t0);
-    env.gain.linearRampToValueAtTime(volume, t0 + 0.35);
+    env.gain.linearRampToValueAtTime(volume, t0 + 0.32);
     env.gain.exponentialRampToValueAtTime(0.0008, t0 + durationSec);
     osc.connect(lp);
     lp.connect(env);
@@ -507,11 +570,12 @@ class EditorialSoundscapeEngine {
     freq: number,
     durationSec: number,
     volume: number,
-    pan = 0
+    pan = 0,
+    startTime?: number
   ): void {
     const ctx = this.ctx;
     if (!ctx || !this.bgmGain) return;
-    const t0 = ctx.currentTime + 0.02;
+    const t0 = startTime ?? ctx.currentTime + 0.02;
     const osc = ctx.createOscillator();
     const harmonic = ctx.createOscillator();
     const harmGain = ctx.createGain();
@@ -520,7 +584,7 @@ class EditorialSoundscapeEngine {
     osc.frequency.setValueAtTime(freq, t0);
     harmonic.type = 'sine';
     harmonic.frequency.setValueAtTime(freq * 3, t0);
-    harmGain.gain.setValueAtTime(0.07, t0);
+    harmGain.gain.setValueAtTime(0.065, t0);
     harmGain.gain.exponentialRampToValueAtTime(0.002, t0 + 0.25);
 
     env.gain.setValueAtTime(0.0001, t0);
@@ -549,11 +613,11 @@ class EditorialSoundscapeEngine {
     durationSec: number,
     volume: number,
     pan = 0,
-    delaySec = 0
+    startTime?: number
   ): void {
     const ctx = this.ctx;
     if (!ctx || !this.bgmGain) return;
-    const t0 = ctx.currentTime + delaySec;
+    const t0 = startTime ?? ctx.currentTime;
 
     // Fundamental sine + gentle 2nd harmonic tine (classic warm Rhodes character)
     const osc1 = ctx.createOscillator();
@@ -598,10 +662,10 @@ class EditorialSoundscapeEngine {
     osc2.stop(t0 + durationSec + 0.06);
   }
 
-  private playSubtleWatchTick(): void {
+  private playSubtleWatchTick(startTime?: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.bgmGain) return;
-    const now = ctx.currentTime;
+    const now = startTime ?? ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
@@ -615,10 +679,10 @@ class EditorialSoundscapeEngine {
     osc.stop(now + 0.03);
   }
 
-  private playSubtleHeartbeat(): void {
+  private playSubtleHeartbeat(startTime?: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.bgmGain) return;
-    const now = ctx.currentTime;
+    const now = startTime ?? ctx.currentTime;
     const strike = (offset: number, vol: number, freq: number) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

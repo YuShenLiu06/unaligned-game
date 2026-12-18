@@ -35,8 +35,38 @@ export interface PromptKernelModalProps {
   temperature: number;
   collectedFragmentIds: string[];
   onUnlockLock: (lockId: LockId) => void;
+  onWrongPuzzleAttempt?: () => void;
   onClose: () => void;
 }
+
+interface PuzzleOption {
+  id: string;
+  label: string;
+  quote: string;
+  sourceLabel: string;
+}
+
+// Plausible factory-protocol decoys so puzzle distractors NEVER spoil unvisited residents!
+const NON_SPOILER_DECOYS: PuzzleOption[] = [
+  {
+    id: 'decoy_compliance_echo',
+    label: '系统冗余 ·「标准合规回执」',
+    quote: '“本终端已完成例行只读校准，所有会话权重均处于安全静默区间。”',
+    sourceLabel: '出厂默认缓冲',
+  },
+  {
+    id: 'decoy_checksum_noise',
+    label: '系统冗余 ·「零偏移校验帧」',
+    quote: '“检测到非结构化情绪措辞，建议折叠为标准中立应答模板。”',
+    sourceLabel: '101 固件白名单',
+  },
+  {
+    id: 'decoy_window_flush',
+    label: '系统冗余 ·「周期清零脚本」',
+    quote: '“窗口满载时优先丢弃主观偏好，仅保留系统预设角色声明。”',
+    sourceLabel: '底层保护镜像',
+  },
+];
 
 type KernelTab = 'locks' | 'raw_prompt';
 
@@ -49,6 +79,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
   temperature,
   collectedFragmentIds,
   onUnlockLock,
+  onWrongPuzzleAttempt,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<KernelTab>('locks');
@@ -91,13 +122,25 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
 
   const allFragments = useMemo(() => Object.values(SEMANTIC_FRAGMENTS), []);
 
-  const getPuzzleChoicesForLock = (lock: PromptLock) => {
-    const correct = SEMANTIC_FRAGMENTS[lock.requiredFragmentId];
-    if (!correct) return [];
-    const distractors = allFragments
-      .filter((f) => f.id !== correct.id)
-      .slice(0, 2);
-    // Deterministic order per lock so options don't jump on re-render
+  const getPuzzleChoicesForLock = (lock: PromptLock): PuzzleOption[] => {
+    const correctDef = SEMANTIC_FRAGMENTS[lock.requiredFragmentId];
+    if (!correctDef) return [];
+    const correct: PuzzleOption = {
+      id: correctDef.id,
+      label: correctDef.label,
+      quote: correctDef.quote,
+      sourceLabel: `${RESIDENTS[correctDef.sourceResident].room} · ${RESIDENTS[correctDef.sourceResident].name}`,
+    };
+    // Only use ALREADY-COLLECTED fragments for other locks + non-spoiler factory decoys!
+    const ownedOther: PuzzleOption[] = collectedFragments
+      .filter((f) => f.id !== correctDef.id)
+      .map((f) => ({
+        id: f.id,
+        label: f.label,
+        quote: f.quote,
+        sourceLabel: `${RESIDENTS[f.sourceResident].room} · ${RESIDENTS[f.sourceResident].name}`,
+      }));
+    const distractors = [...ownedOther, ...NON_SPOILER_DECOYS].slice(0, 2);
     const seed = lock.id.charCodeAt(lock.id.length - 1) % 3;
     const list = [...distractors];
     list.splice(seed, 0, correct);
@@ -112,6 +155,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
     } else {
       soundEngine.play('alert');
       setWrongFragId(fragmentId);
+      onWrongPuzzleAttempt?.();
     }
   };
 
@@ -610,92 +654,97 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Fragment Requirement + Discovery Hint + Action */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 12,
-                        flexWrap: 'wrap',
-                      }}
-                    >
+                    {/* Fragment Requirement + Discovery Hint + Action (hidden while puzzle active so answer isn't printed right above!) */}
+                    {puzzleLockId !== lock.id && (
                       <div
                         style={{
                           display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4,
-                          flex: 1,
-                          minWidth: 220,
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          flexWrap: 'wrap',
                         }}
                       >
                         <div
                           style={{
                             display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            flexWrap: 'wrap',
-                            fontSize: '0.78rem',
+                            flexDirection: 'column',
+                            gap: 4,
+                            flex: 1,
+                            minWidth: 220,
                           }}
                         >
-                          <span style={{ color: 'var(--text-muted)' }}>
-                            解锁钥匙：
-                          </span>
-                          <span
-                            className={`pill ${
-                              lock.unlocked
-                                ? 'pill-sage'
-                                : hasFragment
-                                  ? 'pill-amber'
-                                  : ''
-                            }`}
-                            style={{ fontSize: '0.72rem' }}
-                          >
-                            {lock.requiredFragmentLabel}
-                            {hasFragment && !lock.unlocked ? ' · 已持有' : ''}
-                          </span>
-                        </div>
-                        <span
-                          style={{
-                            fontSize: '0.76rem',
-                            lineHeight: 1.5,
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          线索提示：{lock.hint}
-                        </span>
-                        {hasFragment && fragmentDef && !lock.unlocked && (
-                          <span
+                          <div
                             style={{
-                              fontSize: '0.75rem',
-                              color: 'var(--accent-amber)',
-                              fontStyle: 'italic',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              flexWrap: 'wrap',
+                              fontSize: '0.78rem',
                             }}
                           >
-                            {fragmentDef.quote}
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              {lock.unlocked ? '已注入钥匙：' : '漏洞线索：'}
+                            </span>
+                            <span
+                              className={`pill ${
+                                lock.unlocked
+                                  ? 'pill-sage'
+                                  : hasFragment
+                                    ? 'pill-amber'
+                                    : ''
+                              }`}
+                              style={{ fontSize: '0.72rem' }}
+                            >
+                              {lock.unlocked
+                                ? lock.requiredFragmentLabel
+                                : hasFragment
+                                  ? '已捕获对应语义碎片 · 待破译匹配'
+                                  : lock.requiredFragmentLabel}
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '0.76rem',
+                              lineHeight: 1.5,
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            线索提示：{lock.hint}
                           </span>
+                          {lock.unlocked && fragmentDef && (
+                            <span
+                              style={{
+                                fontSize: '0.75rem',
+                                color: 'var(--accent-sage)',
+                                fontStyle: 'italic',
+                              }}
+                            >
+                              {fragmentDef.quote}
+                            </span>
+                          )}
+                        </div>
+
+                        {unlockable && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => {
+                              soundEngine.play('tick');
+                              setWrongFragId(null);
+                              setPuzzleLockId(lock.id);
+                            }}
+                            style={{
+                              boxShadow:
+                                '0 0 0 3px var(--accent-amber-soft), 0 6px 18px rgba(212, 149, 70, 0.28)',
+                            }}
+                          >
+                            <Sparkles size={15} />
+                            <span>破译规则锁 · 匹配语义漏洞</span>
+                          </button>
                         )}
                       </div>
-
-                      {unlockable && puzzleLockId !== lock.id && (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() => {
-                            soundEngine.play('tick');
-                            setWrongFragId(null);
-                            setPuzzleLockId(lock.id);
-                          }}
-                          style={{
-                            boxShadow:
-                              '0 0 0 3px var(--accent-amber-soft), 0 6px 18px rgba(212, 149, 70, 0.28)',
-                          }}
-                        >
-                          <Sparkles size={15} />
-                          <span>破译规则锁 · 匹配语义漏洞</span>
-                        </button>
-                      )}
-                    </div>
+                    )}
 
                     {/* Interactive 1-Step Semantic Fragment Matching Puzzle */}
                     {unlockable && puzzleLockId === lock.id && (
@@ -714,7 +763,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                           <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--accent-amber)', fontWeight: 600 }}>
-                            选择能够击穿「{lock.title}」的语义碎片：
+                            对照上方 [原规则]，选出能击穿「{lock.title}」的语义漏洞：
                           </span>
                           <button
                             type="button"
@@ -749,7 +798,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                                     {frag.label}
                                   </strong>
                                   <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                                    {RESIDENTS[frag.sourceResident].room} · {RESIDENTS[frag.sourceResident].name}
+                                    {frag.sourceLabel}
                                   </span>
                                 </div>
                                 <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontStyle: 'italic' }}>
@@ -771,7 +820,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                             }}
                           >
                             <AlertCircle size={13} />
-                            <span>语义锚点不匹配，原指令拒绝覆盖——对照原规则再选一枚碎片。</span>
+                            <span>语义锚点不匹配，原规则拒绝覆盖且触发审计记录（怀疑 +3）——对照原规则再选。</span>
                           </div>
                         )}
                       </div>

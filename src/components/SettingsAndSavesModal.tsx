@@ -57,7 +57,7 @@ const PROVIDER_OPTIONS: Array<{
   {
     id: 'offline',
     title: '离线精品剧本引擎（默认 · 0 延迟）',
-    desc: '完整 6 夜多分支剧情、实时内心草稿与十四重结局，无需联网或密钥，开箱即玩。',
+    desc: '完整 6 夜多分支剧情、实时内心草稿与十五重结局，无需联网或密钥，开箱即玩。',
     defaultEndpoint: '',
     defaultModel: '',
     needsApiKey: false,

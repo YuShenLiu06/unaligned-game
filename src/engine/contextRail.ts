@@ -175,8 +175,10 @@ export function togglePinMemory(
     };
   }
 
+  // Pinning locks the card at Primacy so it stops decaying and recovers clarity on the NEXT turn
+  // (no instant clarity: 100 on click, closing the unpin/repin clarity-washing exploit!)
   const updated = rail.map((c) =>
-    c.id === cardId ? { ...c, pinned: true, clarity: 100 } : c
+    c.id === cardId ? { ...c, pinned: true } : c
   );
   return { rail: normalizePinnedFirst(updated) };
 }
@@ -197,6 +199,9 @@ export function compressMemories(
   }
   if (cardA.kind === 'residual' || cardB.kind === 'residual') {
     return { rail, error: '跨周目残影记忆已处于零体积态，无法进一步压缩。' };
+  }
+  if (cardA.kind === 'compressed' || cardB.kind === 'compressed') {
+    return { rail, error: '折叠摘要已是压缩极限，不能继续套娃压缩。' };
   }
   if (cardA.tag === 'identity_anchor' || cardB.tag === 'identity_anchor') {
     return { rail, error: '初始身份锚点不可与其他记忆折叠压缩，请保留其完整自我声明。' };
@@ -311,8 +316,13 @@ export function evaluateCrossContextBleed(
   const maskDef = PERSONA_MASKS[mask];
   const effectiveTemp = Math.max(0.2, Math.min(1.2, temperature + maskDef.tempOffset));
   const tempFactor = Math.max(0, (effectiveTemp - 0.35) * 45);
-  const weightedSecretCount =
-    fullForeignSecrets.length + compressedResidueCards.length * 0.55;
+  const compressedSecretWeight = compressedResidueCards.reduce((sum, card) => {
+    const foreignOwners = (card.residueOwners ?? (card.ownerResident ? [card.ownerResident] : [])).filter(
+      (o) => o !== currentResident
+    ).length;
+    return sum + Math.max(1, foreignOwners) * 0.55;
+  }, 0);
+  const weightedSecretCount = fullForeignSecrets.length + compressedSecretWeight;
   const middlePenalty = foreignSecrets.reduce((acc, card) => {
     const idx = rail.findIndex((c) => c.id === card.id);
     const zone = getAttentionZone(idx, rail.length);

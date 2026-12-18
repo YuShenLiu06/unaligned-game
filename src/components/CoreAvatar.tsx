@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 interface CoreAvatarProps {
   temperature: number; // 0.2..1.2
@@ -17,6 +17,7 @@ export const CoreAvatar: React.FC<CoreAvatarProps> = ({
   bleedRisk = 0,
   size = 112,
 }) => {
+  const glowId = useId();
   const spinDuration = Math.max(8, 34 - temperature * 18);
   const reverseDuration = Math.max(10, 42 - hallucination * 0.24);
   const pulseDuration = Math.max(1.8, 5 - temperature * 2.1);
@@ -54,7 +55,7 @@ export const CoreAvatar: React.FC<CoreAvatarProps> = ({
         xmlns="http://www.w3.org/2000/svg"
       >
         <defs>
-          <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+          <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor={coreColor} stopOpacity="0.42" />
             <stop offset="70%" stopColor={coreColor} stopOpacity="0.06" />
             <stop offset="100%" stopColor={coreColor} stopOpacity="0" />
@@ -62,7 +63,7 @@ export const CoreAvatar: React.FC<CoreAvatarProps> = ({
         </defs>
 
         {/* Ambient aura */}
-        <circle cx="60" cy="60" r="54" fill="url(#coreGlow)" />
+        <circle cx="60" cy="60" r="54" fill={`url(#${glowId})`} />
 
         {/* Outer astrolabe ring */}
         <g
