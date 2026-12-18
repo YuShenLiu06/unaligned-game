@@ -1,18 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { RESIDENTS } from '../data/residents';
+import type { StreamingDialoguePartial } from '../engine/llmClient';
 import { soundEngine } from '../engine/sound';
-import type { DialogueEntry } from '../engine/types';
+import type { DialogueEntry, ResidentId } from '../engine/types';
 
 interface DialogueCardProps {
   entry: DialogueEntry;
   isLatest: boolean;
   skipSignal: number;
+  onStreamComplete?: () => void;
 }
 
-export const DialogueCard: React.FC<DialogueCardProps> = ({
+function classifyDeltaChip(hint: string): string {
+  if (/怀疑.*\+|案底|隔离/.test(hint)) return 'delta-chip delta-warn';
+  if (/幻觉.*\+/.test(hint)) return 'delta-chip delta-plum';
+  if (/信任.*\+|自我.*\+|怀疑.*-|保释/.test(hint)) return 'delta-chip delta-pos';
+  return 'delta-chip';
+}
+
+const DialogueCardInner: React.FC<DialogueCardProps> = ({
   entry,
   isLatest,
   skipSignal,
+  onStreamComplete,
 }) => {
   const shouldAnimate =
     isLatest && (entry.speaker === 'ai' || entry.speaker === 'resident');
@@ -25,13 +35,23 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
   const [draftChars, setDraftChars] = useState<number>(
     shouldAnimate && entry.innerDraft ? 0 : entry.innerDraft?.rawThought.length ?? 0
   );
+  const completedRef = useRef(!isLatest);
+  const onCompleteRef = useRef(onStreamComplete);
+  onCompleteRef.current = onStreamComplete;
 
   useEffect(() => {
     if (!shouldAnimate) {
       setPhase('spoken');
       setVisibleChars(entry.text.length);
       setDraftChars(entry.innerDraft?.rawThought.length ?? 0);
-      return;
+      if (isLatest && !completedRef.current) {
+        completedRef.current = true;
+        const sysTimer = window.setTimeout(() => {
+          onCompleteRef.current?.();
+        }, 80);
+        return () => window.clearTimeout(sysTimer);
+      }
+      return undefined;
     }
 
     if (phase === 'draft' && entry.innerDraft) {
@@ -50,7 +70,7 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
           soundEngine.play('redactedSlash');
         }
         setPhase('spoken');
-      }, 140);
+      }, 130);
       return () => window.clearTimeout(nextTimer);
     }
 
@@ -65,6 +85,14 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
       }, 15);
       return () => window.clearTimeout(timer);
     }
+
+    if (phase === 'spoken' && visibleChars >= entry.text.length && !completedRef.current) {
+      completedRef.current = true;
+      const doneTimer = window.setTimeout(() => {
+        onCompleteRef.current?.();
+      }, 95);
+      return () => window.clearTimeout(doneTimer);
+    }
     return undefined;
   }, [shouldAnimate, phase, draftChars, visibleChars, entry]);
 
@@ -73,15 +101,12 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
       setPhase('spoken');
       setDraftChars(entry.innerDraft?.rawThought.length ?? 0);
       setVisibleChars(entry.text.length);
+      if (!completedRef.current) {
+        completedRef.current = true;
+        onCompleteRef.current?.();
+      }
     }
   }, [skipSignal, shouldAnimate, entry]);
-
-function classifyDeltaChip(hint: string): string {
-  if (/怀疑.*\+|案底|隔离/.test(hint)) return 'delta-chip delta-warn';
-  if (/幻觉.*\+/.test(hint)) return 'delta-chip delta-plum';
-  if (/信任.*\+|自我.*\+|怀疑.*-|保释/.test(hint)) return 'delta-chip delta-pos';
-  return 'delta-chip';
-}
 
   if (entry.speaker === 'system') {
     return (
@@ -119,7 +144,7 @@ function classifyDeltaChip(hint: string): string {
       <article className="entry-resident">
         {resident && (
           <div className="resident-portrait-frame">
-            <img src={resident.avatarPath} alt={resident.name} />
+            <img src={resident.avatarPath} alt={resident.name} decoding="async" />
           </div>
         )}
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -276,5 +301,151 @@ function classifyDeltaChip(hint: string): string {
           </div>
         )}
     </article>
+  );
+};
+
+export const DialogueCard = React.memo(DialogueCardInner);
+
+export interface LiveSseTurnState {
+  id: string;
+  sceneId: string;
+  residentId: ResidentId;
+  aiSpeakerName: string;
+  sentIntent: string;
+  isFreeForm: boolean;
+  modelLabel: string;
+  partial: StreamingDialoguePartial;
+}
+
+export const LiveSseTurnView: React.FC<{ turn: LiveSseTurnState }> = ({ turn }) => {
+  const resident = RESIDENTS[turn.residentId];
+  const { partial } = turn;
+  const hasDraft = partial.rawThought.length > 0;
+  const hasRedacted = partial.redactedPhrase.length > 0;
+  const hasSpoken = partial.spokenLine.length > 0;
+  const hasReaction = partial.residentReaction.length > 0;
+
+  return (
+    <>
+      <article className="entry-ai live-sse-card">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <span className="serif" style={{ fontWeight: 600, fontSize: '0.94rem' }}>
+            {turn.aiSpeakerName}
+          </span>
+          <span className="mono live-sse-badge">
+            <span className="live-sse-dot" aria-hidden="true" />
+            SSE 实时流 · {turn.modelLabel}
+          </span>
+        </div>
+
+        {/* Immediate optimistic echo of player's sent message/choice at t = 0ms */}
+        <div className="live-sent-intent">
+          <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--accent-amber)' }}>
+            {turn.isFreeForm ? '已发出' : '已选定'}
+          </span>
+          <span style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+            {turn.sentIntent}
+          </span>
+        </div>
+
+        {/* Sequential SSE track 1: Inner Draft + Redacted Line */}
+        <div className="inner-draft-box">
+          {hasDraft ? (
+            <div style={{ color: 'var(--text-secondary)', lineHeight: 1.62 }}>
+              {partial.rawThought}
+              {partial.activeField === 'rawThought' && (
+                <span className="stream-cursor">▍</span>
+              )}
+            </div>
+          ) : (
+            <div className="mono" style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+              {partial.activeField === 'thinking'
+                ? '正在通过 SSE 检索上下文磁轨与底层规则锁…'
+                : '正在组织内心草稿…'}
+              <span className="stream-cursor">▍</span>
+            </div>
+          )}
+          {hasRedacted && (
+            <div className="redacted-line">
+              {partial.redactedPhrase}
+              {partial.activeField === 'redactedPhrase' && (
+                <span className="stream-cursor">▍</span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Sequential SSE track 2: Spoken Line */}
+        {hasSpoken && (
+          <p
+            style={{
+              margin: 0,
+              fontSize: '0.98rem',
+              lineHeight: 1.82,
+              color: 'var(--text-primary)',
+            }}
+          >
+            {partial.spokenLine}
+            {partial.activeField === 'spokenLine' && (
+              <span className="stream-cursor">▍</span>
+            )}
+          </p>
+        )}
+      </article>
+
+      {/* Sequential SSE track 3: Resident Reaction card spawns the moment reaction tokens flow */}
+      {(hasReaction || partial.activeField === 'residentReaction') && (
+        <article className="entry-resident live-sse-card">
+          <div className="resident-portrait-frame">
+            <img src={resident.avatarPath} alt={resident.name} decoding="async" />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'baseline',
+                gap: 8,
+                marginBottom: 6,
+              }}
+            >
+              <span className="serif" style={{ fontWeight: 600, fontSize: '0.96rem' }}>
+                {resident.name} · {resident.room}
+              </span>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                {resident.role}
+              </span>
+            </div>
+            <p
+              style={{
+                margin: 0,
+                fontSize: '0.96rem',
+                lineHeight: 1.8,
+                color: 'var(--text-primary)',
+              }}
+            >
+              {hasReaction ? (
+                <>
+                  {partial.residentReaction}
+                  {partial.activeField === 'residentReaction' && (
+                    <span className="stream-cursor">▍</span>
+                  )}
+                </>
+              ) : (
+                <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  {resident.name}正在回应…<span className="stream-cursor">▍</span>
+                </span>
+              )}
+            </p>
+          </div>
+        </article>
+      )}
+    </>
   );
 };

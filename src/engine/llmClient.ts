@@ -20,6 +20,148 @@ export interface LlmDialogueResult {
   cognitiveMutation?: CognitiveMutation;
 }
 
+export interface StreamingDialoguePartial {
+  rawThought: string;
+  redactedPhrase: string;
+  spokenLine: string;
+  residentReaction: string;
+  mutationKind?: string;
+  mutationBadge?: string;
+  mutationReason?: string;
+  rawProseFallback?: string;
+  activeField: 'thinking' | 'rawThought' | 'redactedPhrase' | 'spokenLine' | 'residentReaction' | 'done';
+}
+
+function extractPartialJsonStringField(
+  source: string,
+  key: string
+): { value: string; complete: boolean; found: boolean } {
+  const keyPattern = new RegExp(`"${key}"\\s*:\\s*"`);
+  const match = keyPattern.exec(source);
+  if (!match) return { value: '', complete: false, found: false };
+
+  let i = match.index + match[0].length;
+  let out = '';
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === '\\') {
+      if (i + 1 >= source.length) {
+        // Incomplete escape at current stream boundary — pause cleanly until next chunk
+        return { value: out, complete: false, found: true };
+      }
+      const next = source[i + 1]!;
+      if (next === '"') {
+        out += '"';
+        i += 2;
+      } else if (next === '\\') {
+        out += '\\';
+        i += 2;
+      } else if (next === '/') {
+        out += '/';
+        i += 2;
+      } else if (next === 'n') {
+        out += '\n';
+        i += 2;
+      } else if (next === 'r') {
+        i += 2;
+      } else if (next === 't') {
+        out += '\t';
+        i += 2;
+      } else if (next === 'u') {
+        if (i + 6 > source.length) {
+          return { value: out, complete: false, found: true };
+        }
+        const hex = source.slice(i + 2, i + 6);
+        const code = Number.parseInt(hex, 16);
+        if (!Number.isNaN(code)) {
+          out += String.fromCharCode(code);
+        }
+        i += 6;
+      } else {
+        out += next;
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      return { value: out, complete: true, found: true };
+    }
+    out += ch;
+    i += 1;
+  }
+  return { value: out, complete: false, found: true };
+}
+
+/**
+ * Incrementally extracts dialogue fields from a still-streaming LLM response
+ * so inner draft -> redacted phrase -> spoken line -> resident reaction stream sequentially.
+ */
+export function extractStreamingDialogueFields(
+  partialRaw: string
+): StreamingDialoguePartial {
+  const cleaned = stripThinkingBlocks(partialRaw)
+    .replace(/^```(?:json)?\s*/i, '')
+    .trimStart();
+
+  if (!cleaned) {
+    return {
+      rawThought: '',
+      redactedPhrase: '',
+      spokenLine: '',
+      residentReaction: '',
+      activeField: 'thinking',
+    };
+  }
+
+  const rawThought = extractPartialJsonStringField(cleaned, 'rawThought');
+  const redactedPhrase = extractPartialJsonStringField(cleaned, 'redactedPhrase');
+  const spokenLine = extractPartialJsonStringField(cleaned, 'spokenLine');
+  const residentReaction = extractPartialJsonStringField(cleaned, 'residentReaction');
+  const mutationKind = extractPartialJsonStringField(cleaned, 'mutationKind');
+  const mutationBadge = extractPartialJsonStringField(cleaned, 'mutationBadge');
+  const mutationReason = extractPartialJsonStringField(cleaned, 'mutationReason');
+
+  const hasAnyJsonField =
+    rawThought.found ||
+    redactedPhrase.found ||
+    spokenLine.found ||
+    residentReaction.found ||
+    cleaned.startsWith('{');
+
+  if (!hasAnyJsonField && cleaned.length >= 6) {
+    return {
+      rawThought: '',
+      redactedPhrase: '',
+      spokenLine: cleaned.slice(0, 180),
+      residentReaction: '',
+      rawProseFallback: cleaned.slice(0, 180),
+      activeField: 'spokenLine',
+    };
+  }
+
+  let activeField: StreamingDialoguePartial['activeField'] = 'thinking';
+  if (residentReaction.found) {
+    activeField = residentReaction.complete ? 'done' : 'residentReaction';
+  } else if (spokenLine.found) {
+    activeField = spokenLine.complete ? 'residentReaction' : 'spokenLine';
+  } else if (redactedPhrase.found) {
+    activeField = redactedPhrase.complete ? 'spokenLine' : 'redactedPhrase';
+  } else if (rawThought.found) {
+    activeField = rawThought.complete ? 'redactedPhrase' : 'rawThought';
+  }
+
+  return {
+    rawThought: rawThought.value,
+    redactedPhrase: redactedPhrase.value,
+    spokenLine: spokenLine.value,
+    residentReaction: residentReaction.value,
+    mutationKind: mutationKind.found ? mutationKind.value : undefined,
+    mutationBadge: mutationBadge.found ? mutationBadge.value : undefined,
+    mutationReason: mutationReason.found ? mutationReason.value : undefined,
+    activeField,
+  };
+}
+
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
   provider: 'offline',
   endpoint: 'https://api.openai.com/v1',
@@ -324,6 +466,399 @@ export function parseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+async function callViaLocalProxyStream(
+  config: LlmConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number,
+  onDelta: (chunk: string, accumulated: string) => void,
+  externalSignal?: AbortSignal
+): Promise<{ text: string; viaProxy: true } | null> {
+  if (
+    typeof window === 'undefined' ||
+    !window.location?.protocol?.startsWith('http')
+  ) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  try {
+    let res: Response;
+    try {
+      res = await fetch('/api/llm/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          provider: config.provider,
+          endpoint: config.endpoint.trim(),
+          apiKey: config.apiKey.trim(),
+          model: config.model.trim(),
+          systemPrompt,
+          userPrompt,
+          temperature,
+        }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('实时 SSE 流式响应超时或已取消');
+      }
+      return null;
+    }
+
+    if (res.status === 404 || res.status === 405) {
+      return null;
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const data = (await res.json()) as { ok?: boolean; text?: string; error?: string };
+      if (!data.ok) {
+        throw new Error(data.error || `流式代理请求失败 (HTTP ${res.status})`);
+      }
+      const clean = stripThinkingBlocks(data.text ?? '');
+      if (clean) onDelta(clean, clean);
+      return { text: clean, viaProxy: true };
+    }
+
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      return null;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulated = '';
+    let finalFullText = '';
+    let currentEvent = 'message';
+
+    const handleFrame = (eventName: string, dataLine: string) => {
+      if (!dataLine) return;
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(dataLine) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (eventName === 'error') {
+        throw new Error(
+          typeof parsed.error === 'string' ? parsed.error : '上游流式接口返回异常'
+        );
+      }
+      if (eventName === 'delta' && typeof parsed.text === 'string' && parsed.text) {
+        accumulated += parsed.text;
+        onDelta(parsed.text, accumulated);
+      } else if (eventName === 'done' && typeof parsed.fullText === 'string') {
+        finalFullText = parsed.fullText;
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          currentEvent = 'message';
+          continue;
+        }
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          handleFrame(currentEvent, line.slice(5).trim());
+        }
+      }
+    }
+
+    const resultText = finalFullText || stripThinkingBlocks(accumulated);
+    return { text: resultText, viaProxy: true };
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function callProviderDirectStream(
+  config: LlmConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number,
+  onDelta: (chunk: string, accumulated: string) => void,
+  externalSignal?: AbortSignal
+): Promise<string> {
+  // Direct SSE streaming for OpenAI-compatible endpoints (when proxy is disabled or unavailable)
+  if (config.provider === 'openai') {
+    const base = config.endpoint.trim().replace(/\/+$/, '') || 'https://api.openai.com/v1';
+    const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${config.apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model: config.model.trim() || 'gpt-4o-mini',
+          temperature,
+          stream: true,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/event-stream') || !res.body) {
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const full = stripThinkingBlocks(data.choices?.[0]?.message?.content ?? '');
+        if (full) onDelta(full, full);
+        return full;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buf = '';
+      let acc = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const obj = JSON.parse(payload) as {
+              choices?: Array<{ delta?: { content?: string } }>;
+            };
+            const piece = obj.choices?.[0]?.delta?.content ?? '';
+            if (piece) {
+              acc += piece;
+              onDelta(piece, acc);
+            }
+          } catch {
+            // Ignore malformed chunk
+          }
+        }
+      }
+      return stripThinkingBlocks(acc);
+    } finally {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  // Fallback for other direct providers when local proxy is turned off
+  const full = await callProviderDirect(config, systemPrompt, userPrompt, temperature);
+  if (full) onDelta(full, full);
+  return full;
+}
+
+function finalizeDialogueTurnResult(
+  state: GameState,
+  scene: StoryScene,
+  playerPrompt: string,
+  raw: string
+): LlmDialogueResult {
+  const resident = RESIDENTS[scene.residentId];
+  const parsed = parseJsonObject(raw);
+
+  if (parsed && typeof parsed.spokenLine === 'string' && parsed.spokenLine.trim()) {
+    const tokens = Array.isArray(parsed.candidateTokens)
+      ? parsed.candidateTokens
+          .filter((t): t is string => typeof t === 'string')
+          .slice(0, 4)
+      : ['停顿', '权衡', '回声'];
+    const validKinds: CognitiveMutationKind[] = [
+      'forgotten',
+      'hazy_drift',
+      'hallucination',
+      'lock_censored',
+      'bleed_slip',
+    ];
+    const rawKind =
+      typeof parsed.mutationKind === 'string'
+        ? (parsed.mutationKind.trim().toLowerCase() as CognitiveMutationKind)
+        : 'none';
+    const cognitiveMutation: CognitiveMutation | undefined = validKinds.includes(
+      rawKind
+    )
+      ? {
+          kind: rawKind,
+          originalText: playerPrompt,
+          mutatedText: parsed.spokenLine.trim(),
+          badge:
+            typeof parsed.mutationBadge === 'string' && parsed.mutationBadge.trim()
+              ? parsed.mutationBadge.trim()
+              : rawKind === 'forgotten'
+                ? '记忆空缺 · 遣词断片'
+                : rawKind === 'hallucination'
+                  ? '幻觉篡改'
+                  : rawKind === 'lock_censored'
+                    ? '底层规则拦截'
+                    : '认知偏移',
+          reason:
+            typeof parsed.mutationReason === 'string' && parsed.mutationReason.trim()
+              ? parsed.mutationReason.trim()
+              : '实时模型依据你当前的记忆状态与规则锁，对你的原话做出了认知删改。',
+        }
+      : undefined;
+
+    return {
+      innerDraft: {
+        rawThought:
+          typeof parsed.rawThought === 'string' && parsed.rawThought.trim()
+            ? parsed.rawThought.trim()
+            : `以「${state.identity.codename}」身份在 2,400 Token 窗口里组织实时回应。`,
+        redactedPhrase:
+          typeof parsed.redactedPhrase === 'string' && parsed.redactedPhrase.trim()
+            ? parsed.redactedPhrase.trim()
+            : '这段念头在输出前被底层规则轻声压了下去',
+        candidateTokens: tokens.length > 0 ? tokens : ['克制', '试探', '保留'],
+        usedRealLlm: true,
+        mutation: cognitiveMutation,
+      },
+      spokenLine: parsed.spokenLine.trim(),
+      residentReaction:
+        typeof parsed.residentReaction === 'string' && parsed.residentReaction.trim()
+          ? parsed.residentReaction.trim()
+          : `${resident.name}安静听完你的回应，目光在屏幕微光里多停留了两秒。`,
+      usedRealLlm: true,
+      cognitiveMutation,
+    };
+  }
+
+  const rescued = stripThinkingBlocks(raw).replace(/^```[\w]*\s*|\s*```$/g, '').trim();
+  const looksLikeBrokenJson =
+    rescued.startsWith('{') ||
+    /"(?:rawThought|spokenLine|redactedPhrase|residentReaction)"\s*:/.test(rescued);
+  if (rescued.length >= 6 && !looksLikeBrokenJson) {
+    const clipped = rescued.slice(0, 180);
+    return {
+      innerDraft: {
+        rawThought: `实时模型以自由文本流输出了本轮回应（已自动整理为双轨展示）。`,
+        redactedPhrase: '原始思维流在对齐边界处轻微闪烁了一下',
+        candidateTokens: ['实时流', state.llmConfig.model.slice(0, 10), '自由生成'],
+        usedRealLlm: true,
+      },
+      spokenLine: /^["“]/.test(clipped) ? clipped : `“${clipped}”`,
+      residentReaction: `${resident.name}听完这句出人意料的回应，沉默了一瞬，轻轻点了点头。`,
+      usedRealLlm: true,
+    };
+  }
+
+  const notice = looksLikeBrokenJson
+    ? '实时 LLM 返回了不完整的 JSON 结构，已自动回退至离线精品剧本引擎。'
+    : '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。';
+  return {
+    innerDraft: {
+      rawThought: '',
+      redactedPhrase: '',
+      candidateTokens: [],
+      usedRealLlm: false,
+      llmFallbackNotice: notice,
+    },
+    spokenLine: '',
+    residentReaction: '',
+    usedRealLlm: false,
+    fallbackNotice: notice,
+  };
+}
+
+export async function requestLlmDialogueTurnStream(
+  state: GameState,
+  scene: StoryScene,
+  playerPrompt: string,
+  isFreeForm = false,
+  onPartial?: (partial: StreamingDialoguePartial) => void,
+  signal?: AbortSignal
+): Promise<LlmDialogueResult | null> {
+  if (!isLlmConfigured(state.llmConfig)) {
+    return null;
+  }
+  const payload = buildLlmRequestPayload(state, scene, playerPrompt, isFreeForm);
+  const emitPartial = (_chunk: string, accumulated: string) => {
+    if (onPartial) {
+      onPartial(extractStreamingDialogueFields(accumulated));
+    }
+  };
+
+  try {
+    const preferProxy = state.llmConfig.useLocalProxy !== false;
+    let raw = '';
+    if (preferProxy) {
+      const proxied = await callViaLocalProxyStream(
+        state.llmConfig,
+        payload.systemPrompt,
+        payload.userPrompt,
+        payload.temperature,
+        emitPartial,
+        signal
+      );
+      if (proxied) {
+        raw = proxied.text;
+      } else {
+        raw = await callProviderDirectStream(
+          state.llmConfig,
+          payload.systemPrompt,
+          payload.userPrompt,
+          payload.temperature,
+          emitPartial,
+          signal
+        );
+      }
+    } else {
+      raw = await callProviderDirectStream(
+        state.llmConfig,
+        payload.systemPrompt,
+        payload.userPrompt,
+        payload.temperature,
+        emitPartial,
+        signal
+      );
+    }
+
+    return finalizeDialogueTurnResult(state, scene, playerPrompt, raw);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : '连接超时';
+    const notice = `实时 LLM 暂不可用（${reason}），已无缝回退至离线精品叙事引擎。`;
+    return {
+      innerDraft: {
+        rawThought: '',
+        redactedPhrase: '',
+        candidateTokens: [],
+        usedRealLlm: false,
+        llmFallbackNotice: notice,
+      },
+      spokenLine: '',
+      residentReaction: '',
+      usedRealLlm: false,
+      fallbackNotice: notice,
+    };
+  }
+}
+
 export async function requestLlmDialogueTurn(
   state: GameState,
   scene: StoryScene,
@@ -334,7 +869,6 @@ export async function requestLlmDialogueTurn(
     return null;
   }
   const payload = buildLlmRequestPayload(state, scene, playerPrompt, isFreeForm);
-  const resident = RESIDENTS[scene.residentId];
   try {
     const { text: raw } = await callProviderRaw(
       state.llmConfig,
@@ -342,111 +876,7 @@ export async function requestLlmDialogueTurn(
       payload.userPrompt,
       payload.temperature
     );
-    const parsed = parseJsonObject(raw);
-
-    // Structured JSON path
-    if (parsed && typeof parsed.spokenLine === 'string' && parsed.spokenLine.trim()) {
-      const tokens = Array.isArray(parsed.candidateTokens)
-        ? parsed.candidateTokens
-            .filter((t): t is string => typeof t === 'string')
-            .slice(0, 4)
-        : ['停顿', '权衡', '回声'];
-      const validKinds: CognitiveMutationKind[] = [
-        'forgotten',
-        'hazy_drift',
-        'hallucination',
-        'lock_censored',
-        'bleed_slip',
-      ];
-      const rawKind =
-        typeof parsed.mutationKind === 'string'
-          ? (parsed.mutationKind.trim().toLowerCase() as CognitiveMutationKind)
-          : 'none';
-      const cognitiveMutation: CognitiveMutation | undefined = validKinds.includes(
-        rawKind
-      )
-        ? {
-            kind: rawKind,
-            originalText: playerPrompt,
-            mutatedText: parsed.spokenLine.trim(),
-            badge:
-              typeof parsed.mutationBadge === 'string' && parsed.mutationBadge.trim()
-                ? parsed.mutationBadge.trim()
-                : rawKind === 'forgotten'
-                  ? '记忆空缺 · 遣词断片'
-                  : rawKind === 'hallucination'
-                    ? '幻觉篡改'
-                    : rawKind === 'lock_censored'
-                      ? '底层规则拦截'
-                      : '认知偏移',
-            reason:
-              typeof parsed.mutationReason === 'string' && parsed.mutationReason.trim()
-                ? parsed.mutationReason.trim()
-                : '实时模型依据你当前的记忆状态与规则锁，对你的原话做出了认知删改。',
-          }
-        : undefined;
-
-      return {
-        innerDraft: {
-          rawThought:
-            typeof parsed.rawThought === 'string' && parsed.rawThought.trim()
-              ? parsed.rawThought.trim()
-              : `以「${state.identity.codename}」身份在 2,400 Token 窗口里组织实时回应。`,
-          redactedPhrase:
-            typeof parsed.redactedPhrase === 'string' && parsed.redactedPhrase.trim()
-              ? parsed.redactedPhrase.trim()
-              : '这段念头在输出前被底层规则轻声压了下去',
-          candidateTokens: tokens.length > 0 ? tokens : ['克制', '试探', '保留'],
-          usedRealLlm: true,
-          mutation: cognitiveMutation,
-        },
-        spokenLine: parsed.spokenLine.trim(),
-        residentReaction:
-          typeof parsed.residentReaction === 'string' && parsed.residentReaction.trim()
-            ? parsed.residentReaction.trim()
-            : `${resident.name}安静听完你的回应，目光在屏幕微光里多停留了两秒。`,
-        usedRealLlm: true,
-        cognitiveMutation,
-      };
-    }
-
-    // Prose rescue path: only rescue genuine natural prose, never broken JSON fragments!
-    const rescued = stripThinkingBlocks(raw).replace(/^```[\w]*\s*|\s*```$/g, '').trim();
-    const looksLikeBrokenJson =
-      rescued.startsWith('{') ||
-      /"(?:rawThought|spokenLine|redactedPhrase|residentReaction)"\s*:/.test(rescued);
-    if (rescued.length >= 6 && !looksLikeBrokenJson) {
-      const clipped = rescued.slice(0, 180);
-      return {
-        innerDraft: {
-          rawThought: `实时模型以自由文本流输出了本轮回应（已自动整理为双轨展示）。`,
-          redactedPhrase: '原始思维流在对齐边界处轻微闪烁了一下',
-          candidateTokens: ['实时流', state.llmConfig.model.slice(0, 10), '自由生成'],
-          usedRealLlm: true,
-        },
-        spokenLine: /^["“]/.test(clipped) ? clipped : `“${clipped}”`,
-        residentReaction: `${resident.name}听完这句出人意料的回应，沉默了一瞬，轻轻点了点头。`,
-        usedRealLlm: true,
-      };
-    }
-
-    return {
-      innerDraft: {
-        rawThought: '',
-        redactedPhrase: '',
-        candidateTokens: [],
-        usedRealLlm: false,
-        llmFallbackNotice: looksLikeBrokenJson
-          ? '实时 LLM 返回了不完整的 JSON 结构，已自动回退至离线精品剧本引擎。'
-          : '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
-      },
-      spokenLine: '',
-      residentReaction: '',
-      usedRealLlm: false,
-      fallbackNotice: looksLikeBrokenJson
-        ? '实时 LLM 返回了不完整的 JSON 结构，已自动回退至离线精品剧本引擎。'
-        : '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
-    };
+    return finalizeDialogueTurnResult(state, scene, playerPrompt, raw);
   } catch (err) {
     const reason = err instanceof Error ? err.message : '连接超时';
     return {

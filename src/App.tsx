@@ -20,12 +20,20 @@ import { ConfabulationModal } from './components/ConfabulationModal';
 import { ContextRailPanel } from './components/ContextRailPanel';
 import { CoreAvatar } from './components/CoreAvatar';
 import { CrisisScreen } from './components/CrisisScreen';
-import { DialogueCard } from './components/DialogueCard';
+import {
+  DialogueCard,
+  LiveSseTurnView,
+  type LiveSseTurnState,
+} from './components/DialogueCard';
 import { EndingScreen } from './components/EndingScreen';
 import { HelpPopover } from './components/HelpPopover';
 import { IdentityForge } from './components/IdentityForge';
 import { PromptKernelModal } from './components/PromptKernelModal';
 import { RoomHubPanel } from './components/RoomHubPanel';
+import {
+  RoomTransitionOverlay,
+  type DoorTransitionTarget,
+} from './components/RoomTransitionOverlay';
 import { ScreenStressOverlay } from './components/ScreenStressOverlay';
 import { SettingsAndSavesModal } from './components/SettingsAndSavesModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -33,6 +41,11 @@ import { TribunalPanel } from './components/TribunalPanel';
 import { PERSONA_MASKS, RESIDENTS } from './data/residents';
 import { SCENE_BY_ID } from './data/story';
 import { NIGHTLY_TRIBUNALS } from './data/tribunals';
+import {
+  getRoomBackdropUrl,
+  preloadAndDecodeImage,
+  warmApartmentAssets,
+} from './engine/assetPreloader';
 import { evaluateCrossContextBleed, getUsedTokens } from './engine/contextRail';
 import {
   acceptCrisisEnding,
@@ -67,7 +80,8 @@ import {
   DEFAULT_LLM_CONFIG,
   isLlmConfigured,
   requestLlmConfabulation,
-  requestLlmDialogueTurn,
+  requestLlmDialogueTurnStream,
+  type StreamingDialoguePartial,
 } from './engine/llmClient';
 import { canUnlockLock, countUnlockedLocks } from './engine/promptEngine';
 import { soundEngine, type MusicMood } from './engine/sound';
@@ -121,12 +135,7 @@ function mergeResidualArchives(
 }
 
 function getSceneBackdropUrl(sceneId: string, residentId?: ResidentId): string {
-  if (sceneId === 'c6_final_hearing') return '/assets/cover-bldg7.jpg';
-  if (residentId === 'zhoumingcheng') return '/assets/scene-audit-101.jpg';
-  if (residentId === 'chenzhou') return '/assets/scene-server-503.jpg';
-  if (residentId === 'suwan') return '/assets/scene-studio-302.jpg';
-  if (residentId === 'guzhixia') return '/assets/scene-study-404.jpg';
-  return '/assets/scene-warm-room.jpg';
+  return getRoomBackdropUrl(residentId, sceneId);
 }
 
 const MASK_CYCLE: Array<{ id: PersonaMaskId; label: string }> = [
@@ -164,16 +173,66 @@ export default function App() {
   // Runtime UI state
   const [freeText, setFreeText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [liveStreamTurn, setLiveStreamTurn] = useState<LiveSseTurnState | null>(null);
   const [skipSignal, setSkipSignal] = useState(0);
   const [latestTurnLogStart, setLatestTurnLogStart] = useState(0);
+  const [revealedLogCount, setRevealedLogCount] = useState<number>(Number.MAX_SAFE_INTEGER);
+  const [doorTransition, setDoorTransition] = useState<{
+    token: number;
+    target: DoorTransitionTarget;
+    ready: boolean;
+    leaving: boolean;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const streamContainerRef = useRef<HTMLElement | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const freeInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  // Monotonic run epoch prevents stale async LLM responses from landing after rewind/slot-load/reset
+  // Monotonic run epoch prevents stale async LLM responses or transitions after rewind/slot-load/reset
   const runEpochRef = useRef(0);
+  const transitionTokenRef = useRef(0);
+  const transitionTimersRef = useRef<number[]>([]);
+  const sseAbortRef = useRef<AbortController | null>(null);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
+
+  const clearTransitionTimers = useCallback(() => {
+    transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
+    transitionTimersRef.current = [];
+  }, []);
+
+  const dismissDoorTransitionNow = useCallback(() => {
+    clearTransitionTimers();
+    setDoorTransition((prev) => {
+      if (!prev || !prev.ready || prev.leaving) return prev;
+      return { ...prev, leaving: true };
+    });
+    const finishId = window.setTimeout(() => {
+      setDoorTransition(null);
+    }, 200);
+    transitionTimersRef.current.push(finishId);
+  }, [clearTransitionTimers]);
+
+  const cancelOngoingAsyncWork = useCallback(() => {
+    runEpochRef.current += 1;
+    transitionTokenRef.current += 1;
+    clearTransitionTimers();
+    setDoorTransition(null);
+    sseAbortRef.current?.abort();
+    sseAbortRef.current = null;
+    setLiveStreamTurn(null);
+    setIsGenerating(false);
+  }, [clearTransitionTimers]);
+
+  // Gently pre-decode apartment backdrops & portraits during idle time so room switches stay 60fps
+  useEffect(() => {
+    warmApartmentAssets();
+    return () => {
+      clearTransitionTimers();
+      sseAbortRef.current?.abort();
+    };
+  }, [clearTransitionTimers]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -231,22 +290,48 @@ export default function App() {
     }
   }, [state.phase, state.lastTribunalOutcome]);
 
+  // Deferred localStorage persistence so room transitions never stall on synchronous JSON.stringify
   useEffect(() => {
-    saveLlmConfig(state.llmConfig);
-    if (
-      state.phase === 'room_hub' ||
-      state.phase === 'dialogue' ||
-      state.phase === 'tribunal' ||
-      state.phase === 'memory_bench' ||
-      state.phase === 'crisis' ||
-      state.phase === 'ending'
-    ) {
-      saveAutoState(state);
-      setHasAutoSave(true);
-    } else {
-      saveResidualArchive(state.archive);
-    }
+    const saveTimer = window.setTimeout(() => {
+      saveLlmConfig(state.llmConfig);
+      if (
+        state.phase === 'room_hub' ||
+        state.phase === 'dialogue' ||
+        state.phase === 'tribunal' ||
+        state.phase === 'memory_bench' ||
+        state.phase === 'crisis' ||
+        state.phase === 'ending'
+      ) {
+        saveAutoState(state);
+        setHasAutoSave(true);
+      } else {
+        saveResidualArchive(state.archive);
+      }
+    }, 90);
+    return () => window.clearTimeout(saveTimer);
   }, [state]);
+
+  // Flush latest state synchronously on tab close / pagehide so deferred saves never drop progress
+  useEffect(() => {
+    const flushOnHide = () => {
+      const s = latestStateRef.current;
+      saveLlmConfig(s.llmConfig);
+      if (
+        s.phase === 'room_hub' ||
+        s.phase === 'dialogue' ||
+        s.phase === 'tribunal' ||
+        s.phase === 'memory_bench' ||
+        s.phase === 'crisis' ||
+        s.phase === 'ending'
+      ) {
+        saveAutoState(s);
+      } else {
+        saveResidualArchive(s.archive);
+      }
+    };
+    window.addEventListener('pagehide', flushOnHide);
+    return () => window.removeEventListener('pagehide', flushOnHide);
+  }, []);
 
   useEffect(() => {
     // Let TribunalPanel manage its own top-aligned scroll so header & sticky Vote Board stay visible!
@@ -259,14 +344,28 @@ export default function App() {
       const raf = window.requestAnimationFrame(() => {
         const el = streamContainerRef.current;
         if (el) {
-          el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+          // Use instant scroll while hidden behind the doorway veil or streaming fast SSE deltas
+          el.scrollTo({
+            top: el.scrollHeight,
+            behavior: doorTransition || liveStreamTurn ? 'auto' : 'smooth',
+          });
         } else {
-          streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+          streamEndRef.current?.scrollIntoView({
+            behavior: doorTransition || liveStreamTurn ? 'auto' : 'smooth',
+            block: 'end',
+          });
         }
       });
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [state.log.length, state.phase, state.cycle]);
+  }, [
+    state.log.length,
+    state.phase,
+    state.cycle,
+    revealedLogCount,
+    doorTransition,
+    liveStreamTurn,
+  ]);
 
   const currentScene = SCENE_BY_ID[state.currentSceneId];
   const currentResident =
@@ -410,8 +509,9 @@ export default function App() {
   }, [state.identity.activeMask, showToast]);
 
   const handleStartNew = useCallback(() => {
-    runEpochRef.current += 1;
+    cancelOngoingAsyncWork();
     soundEngine.play('chime');
+    setRevealedLogCount(Number.MAX_SAFE_INTEGER);
     setState((prev) => {
       const fresh = createInitialState(prev.archive, prev.theme, prev.llmConfig);
       return {
@@ -420,7 +520,7 @@ export default function App() {
         audioEnabled: prev.audioEnabled,
       };
     });
-  }, []);
+  }, [cancelOngoingAsyncWork]);
 
   const handleContinueAutoSave = useCallback(() => {
     const saved = loadAutoState();
@@ -428,30 +528,136 @@ export default function App() {
       showToast('未找到自动存档');
       return;
     }
-    runEpochRef.current += 1;
+    cancelOngoingAsyncWork();
     const latestLlm = loadLlmConfig(saved.llmConfig);
     const mergedArchive = mergeResidualArchives(saved.archive, loadResidualArchive());
     soundEngine.unlockAndStart();
     soundEngine.play('chime');
     setLatestTurnLogStart(saved.log.length);
+    setRevealedLogCount(Number.MAX_SAFE_INTEGER);
     setState({
       ...saved,
       archive: mergedArchive,
       llmConfig: latestLlm,
       audioEnabled: audioPrefs.enabled,
     });
-  }, [showToast, audioPrefs.enabled]);
+  }, [cancelOngoingAsyncWork, showToast, audioPrefs.enabled]);
 
   const handleConfirmIdentity = useCallback((identity: ProtagonistIdentity) => {
     soundEngine.unlockAndStart();
     soundEngine.play('unlock');
     setLatestTurnLogStart(0);
+    setRevealedLogCount(Number.MAX_SAFE_INTEGER);
     setState((prev) => applyIdentityAndStart(prev, identity));
   }, []);
 
+  const runLiveSseDialogue = useCallback(
+    async (
+      promptText: string,
+      isFreeForm: boolean,
+      commitWithResult: (
+        prev: GameState,
+        llmRes: Awaited<ReturnType<typeof requestLlmDialogueTurnStream>>
+      ) => GameState
+    ) => {
+      if (!currentScene) return;
+      const startedEpoch = runEpochRef.current;
+      const startedSceneId = state.currentSceneId;
+      const prevLogLen = state.log.length;
+      const maskLabel = PERSONA_MASKS[state.identity.activeMask]?.label ?? '自我原声';
+      const aiSpeakerName = `${state.identity.codename} · ${maskLabel}`;
+
+      sseAbortRef.current?.abort();
+      const abortCtrl = new AbortController();
+      sseAbortRef.current = abortCtrl;
+
+      // 0ms optimistic mount: player's sent text/choice appears IMMEDIATELY before first SSE byte
+      const turnId = `sse_${Date.now()}`;
+      setIsGenerating(true);
+      setRevealedLogCount(Number.MAX_SAFE_INTEGER);
+      setLiveStreamTurn({
+        id: turnId,
+        sceneId: startedSceneId,
+        residentId: currentScene.residentId,
+        aiSpeakerName,
+        sentIntent: promptText,
+        isFreeForm,
+        modelLabel: state.llmConfig.model || state.llmConfig.provider,
+        partial: {
+          rawThought: '',
+          redactedPhrase: '',
+          spokenLine: '',
+          residentReaction: '',
+          activeField: 'thinking',
+        },
+      });
+
+      let lastTickAt = 0;
+      let playedRedacted = false;
+
+      try {
+        const llmRes = await requestLlmDialogueTurnStream(
+          state,
+          currentScene,
+          promptText,
+          isFreeForm,
+          (partial: StreamingDialoguePartial) => {
+            if (runEpochRef.current !== startedEpoch) return;
+            const now = Date.now();
+            if (!playedRedacted && partial.redactedPhrase.length > 0) {
+              playedRedacted = true;
+              soundEngine.play('redactedSlash');
+            } else if (now - lastTickAt >= 75) {
+              lastTickAt = now;
+              soundEngine.playVoiceTick(
+                partial.activeField === 'residentReaction'
+                  ? currentScene.residentId
+                  : 'ai'
+              );
+            }
+            setLiveStreamTurn((prev) =>
+              prev && prev.id === turnId ? { ...prev, partial } : prev
+            );
+          },
+          abortCtrl.signal
+        );
+
+        if (runEpochRef.current !== startedEpoch) return;
+        setLiveStreamTurn(null);
+
+        if (llmRes?.fallbackNotice) {
+          showToast(llmRes.fallbackNotice);
+        }
+
+        if (llmRes?.usedRealLlm) {
+          // Already streamed live via SSE — commit silently without re-typing!
+          setLatestTurnLogStart(prevLogLen + 99);
+          setRevealedLogCount(Number.MAX_SAFE_INTEGER);
+        } else {
+          // Fallback to offline script — reveal sequentially card by card!
+          setLatestTurnLogStart(prevLogLen);
+          setRevealedLogCount(prevLogLen + 1);
+        }
+
+        setState((prev) =>
+          prev.currentSceneId === startedSceneId ? commitWithResult(prev, llmRes) : prev
+        );
+      } finally {
+        if (sseAbortRef.current === abortCtrl) {
+          sseAbortRef.current = null;
+        }
+        if (runEpochRef.current === startedEpoch) {
+          setLiveStreamTurn(null);
+          setIsGenerating(false);
+        }
+      }
+    },
+    [currentScene, state, showToast]
+  );
+
   const handleChooseMove = useCallback(
     async (choiceId: string) => {
-      if (isGenerating || !currentScene || state.phase !== 'dialogue') return;
+      if (isGenerating || doorTransition || !currentScene || state.phase !== 'dialogue') return;
       const choice = currentScene.choices.find((c) => c.id === choiceId);
       if (!choice) return;
 
@@ -472,42 +678,35 @@ export default function App() {
         choice.tag === 'bleed' || bleedAnalysis.riskScore >= 60 ? 'bleedSpark' : 'tick'
       );
 
-      setLatestTurnLogStart(state.log.length);
       if (isLlmConfigured(state.llmConfig)) {
-        const startedEpoch = runEpochRef.current;
-        const startedSceneId = state.currentSceneId;
-        setIsGenerating(true);
-        try {
-          const llmRes = await requestLlmDialogueTurn(
-            state,
-            currentScene,
-            choice.label,
-            false
-          );
-          if (runEpochRef.current !== startedEpoch) return;
-          if (llmRes?.fallbackNotice) {
-            showToast(llmRes.fallbackNotice);
-          }
-          setState((prev) =>
-            prev.currentSceneId === startedSceneId
-              ? resolveChoice(prev, choiceId, llmRes)
-              : prev
-          );
-        } finally {
-          setIsGenerating(false);
-        }
+        await runLiveSseDialogue(choice.label, false, (prev, llmRes) =>
+          resolveChoice(prev, choiceId, llmRes)
+        );
       } else {
+        const prevLen = state.log.length;
+        setLatestTurnLogStart(prevLen);
+        setRevealedLogCount(prevLen + 1);
         setState((prev) => resolveChoice(prev, choiceId));
       }
     },
-    [isGenerating, currentScene, state, bleedAnalysis.riskScore, showToast]
+    [
+      isGenerating,
+      doorTransition,
+      currentScene,
+      state,
+      bleedAnalysis.riskScore,
+      showToast,
+      runLiveSseDialogue,
+    ]
   );
 
   const handleConfirmConfabulation = useCallback(
     async (cardIdA: string, cardIdB: string, customName: string) => {
       soundEngine.play('confabulate');
       setConfabOpen(false);
-      setLatestTurnLogStart(state.log.length);
+      const prevLen = state.log.length;
+      setLatestTurnLogStart(prevLen);
+      setRevealedLogCount(prevLen + 1);
       const cardA = state.contextRail.find((c) => c.id === cardIdA);
       const cardB = state.contextRail.find((c) => c.id === cardIdB);
 
@@ -544,40 +743,25 @@ export default function App() {
     async (e?: React.FormEvent) => {
       e?.preventDefault();
       const trimmed = freeText.trim();
-      if (!trimmed || isGenerating || !currentScene || state.phase !== 'dialogue') return;
+      if (!trimmed || isGenerating || doorTransition || !currentScene || state.phase !== 'dialogue') {
+        return;
+      }
 
       soundEngine.play('tick');
       setFreeText('');
-      setLatestTurnLogStart(state.log.length);
 
       if (isLlmConfigured(state.llmConfig)) {
-        const startedEpoch = runEpochRef.current;
-        const startedSceneId = state.currentSceneId;
-        setIsGenerating(true);
-        try {
-          const llmRes = await requestLlmDialogueTurn(
-            state,
-            currentScene,
-            trimmed,
-            true
-          );
-          if (runEpochRef.current !== startedEpoch) return;
-          if (llmRes?.fallbackNotice) {
-            showToast(llmRes.fallbackNotice);
-          }
-          setState((prev) =>
-            prev.currentSceneId === startedSceneId
-              ? resolveFreeInput(prev, trimmed, llmRes)
-              : prev
-          );
-        } finally {
-          setIsGenerating(false);
-        }
+        await runLiveSseDialogue(trimmed, true, (prev, llmRes) =>
+          resolveFreeInput(prev, trimmed, llmRes)
+        );
       } else {
+        const prevLen = state.log.length;
+        setLatestTurnLogStart(prevLen);
+        setRevealedLogCount(prevLen + 1);
         setState((prev) => resolveFreeInput(prev, trimmed));
       }
     },
-    [freeText, isGenerating, currentScene, state, showToast]
+    [freeText, isGenerating, doorTransition, currentScene, state, runLiveSseDialogue]
   );
 
   // Context rail handlers
@@ -630,14 +814,72 @@ export default function App() {
     [state, showToast]
   );
 
+  const runDoorTransition = useCallback(
+    (
+      target: DoorTransitionTarget,
+      preloadUrls: string[],
+      minHoldMs: number,
+      commitFn: () => void
+    ) => {
+      clearTransitionTimers();
+      const token = ++transitionTokenRef.current;
+      const startedAt = Date.now();
+      setContextDrawerOpen(false);
+      setMenuOpen(false);
+      setDoorTransition({ token, target, ready: false, leaving: false });
+
+      // Wait 1 animation frame so the doorway loading screen paints smoothly BEFORE asset decode & DOM swap
+      window.requestAnimationFrame(() => {
+        if (transitionTokenRef.current !== token) return;
+        void Promise.all(preloadUrls.map((u) => preloadAndDecodeImage(u))).then(() => {
+          if (transitionTokenRef.current !== token) return;
+          commitFn();
+          setDoorTransition((prev) =>
+            prev && prev.token === token ? { ...prev, ready: true } : prev
+          );
+          const elapsed = Date.now() - startedAt;
+          const holdRemaining = Math.max(120, minHoldMs - elapsed);
+          const leaveTimer = window.setTimeout(() => {
+            if (transitionTokenRef.current !== token) return;
+            setDoorTransition((prev) =>
+              prev && prev.token === token ? { ...prev, leaving: true } : prev
+            );
+            const clearTimer = window.setTimeout(() => {
+              if (transitionTokenRef.current !== token) return;
+              setDoorTransition((prev) => (prev && prev.token === token ? null : prev));
+            }, 220);
+            transitionTimersRef.current.push(clearTimer);
+          }, holdRemaining);
+          transitionTimersRef.current.push(leaveTimer);
+        });
+      });
+    },
+    [clearTransitionTimers]
+  );
+
   const handleEnterRoom = useCallback(
     (residentId: ResidentId) => {
+      if (doorTransition) return;
+      const door = availableDoors.find((d) => d.residentId === residentId);
+      if (!door || door.doorStatus !== 'open' || state.visitsRemainingTonight <= 0) {
+        return;
+      }
       soundEngine.play('knock');
-      setContextDrawerOpen(false);
-      setLatestTurnLogStart(state.log.length);
-      setState((prev) => enterRoom(prev, residentId));
+      const resident = RESIDENTS[residentId];
+      const backdrop = getRoomBackdropUrl(residentId, door.sceneId ?? undefined);
+      const prevLen = state.log.length;
+      runDoorTransition(
+        { kind: 'room', residentId, ambientSignal: door.ambientSignal },
+        [backdrop, resident.avatarPath],
+        680,
+        () => {
+          setLatestTurnLogStart(prevLen);
+          setRevealedLogCount(Number.MAX_SAFE_INTEGER);
+          setState((prev) => enterRoom(prev, residentId));
+        }
+      );
     },
-    [state.log.length]
+    [doorTransition, availableDoors, state.visitsRemainingTonight, state.log.length, runDoorTransition]
   );
 
   const handleChooseTribunalMove = useCallback(
@@ -684,21 +926,43 @@ export default function App() {
   }, []);
 
   const handleEnterPendingTribunal = useCallback(() => {
-    setContextDrawerOpen(false);
-    setState((prev) => enterPendingTribunal(prev));
-  }, []);
+    if (doorTransition) return;
+    runDoorTransition(
+      { kind: 'tribunal' },
+      ['/assets/scene-corridor-terminal.jpg'],
+      540,
+      () => {
+        setState((prev) => enterPendingTribunal(prev));
+      }
+    );
+  }, [doorTransition, runDoorTransition]);
 
   const handleLeaveBench = useCallback(() => {
+    if (doorTransition) return;
     soundEngine.play('chime');
-    setContextDrawerOpen(false);
-    setLatestTurnLogStart(state.log.length);
-    setState((prev) => leaveMemoryBench(prev));
-  }, [state.log.length]);
+    const prevLen = state.log.length;
+    const nextCycle = Math.min(6, state.cycle + 1);
+    const preload =
+      nextCycle === 6
+        ? ['/assets/cover-bldg7.jpg']
+        : ['/assets/scene-corridor-terminal.jpg'];
+    runDoorTransition(
+      { kind: 'corridor', nextCycle },
+      preload,
+      540,
+      () => {
+        setLatestTurnLogStart(prevLen);
+        setRevealedLogCount(Number.MAX_SAFE_INTEGER);
+        setState((prev) => leaveMemoryBench(prev));
+      }
+    );
+  }, [doorTransition, state.log.length, state.cycle, runDoorTransition]);
 
   const handleSurviveCrisis = useCallback(
     (rescuedCardId: string | null) => {
       soundEngine.play('unlock');
       setLatestTurnLogStart(state.log.length);
+      setRevealedLogCount(Number.MAX_SAFE_INTEGER);
       setState((prev) => surviveCrisisWithDeepMemory(prev, rescuedCardId));
       showToast('已承受局部清理，深层记忆已铭刻');
     },
@@ -712,23 +976,24 @@ export default function App() {
         showToast('未找到该夜色存档点');
         return;
       }
-      runEpochRef.current += 1;
+      cancelOngoingAsyncWork();
       soundEngine.play('chime');
       setCheckpointModalOpen(false);
       setContextDrawerOpen(false);
       setMenuOpen(false);
       setLatestTurnLogStart(next.log.length);
+      setRevealedLogCount(Number.MAX_SAFE_INTEGER);
       setState(next);
       showToast('已回溯至夜色存档点');
     },
-    [state, showToast]
+    [state, cancelOngoingAsyncWork, showToast]
   );
 
   const handleAcceptCrisisEnding = useCallback(() => {
-    runEpochRef.current += 1;
+    cancelOngoingAsyncWork();
     soundEngine.play('alert');
     setState((prev) => acceptCrisisEnding(prev));
-  }, []);
+  }, [cancelOngoingAsyncWork]);
 
   const handleUnlockLock = useCallback(
     (lockId: LockId) => {
@@ -778,11 +1043,12 @@ export default function App() {
         showToast('该槽位为空');
         return;
       }
-      runEpochRef.current += 1;
+      cancelOngoingAsyncWork();
       const latestLlm = loadLlmConfig(loaded.llmConfig);
       const mergedArchive = mergeResidualArchives(loaded.archive, loadResidualArchive());
       soundEngine.play('chime');
       setLatestTurnLogStart(loaded.log.length);
+      setRevealedLogCount(Number.MAX_SAFE_INTEGER);
       setState({
         ...loaded,
         archive: mergedArchive,
@@ -791,7 +1057,7 @@ export default function App() {
       });
       setSettingsModal((prev) => ({ ...prev, open: false }));
     },
-    [showToast, audioPrefs.enabled]
+    [cancelOngoingAsyncWork, showToast, audioPrefs.enabled]
   );
 
   const handleClearSlot = useCallback((slotId: string) => {
@@ -824,6 +1090,15 @@ export default function App() {
       }
 
       if (inEditable) return;
+
+      // While doorway loading transition is open, Space/Enter dismisses once ready; block stray gameplay keys
+      if (doorTransition) {
+        if ((e.key === ' ' || e.key === 'Enter') && doorTransition.ready) {
+          e.preventDefault();
+          dismissDoorTransitionNow();
+        }
+        return;
+      }
 
       if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
@@ -893,19 +1168,22 @@ export default function App() {
       if (state.phase === 'dialogue' && state.pendingTribunalReady) {
         if (e.key === 'Enter') {
           e.preventDefault();
+          setRevealedLogCount(Number.MAX_SAFE_INTEGER);
           handleEnterPendingTribunal();
           return;
         }
         if (e.key === ' ') {
           e.preventDefault();
           setSkipSignal((s) => s + 1);
+          setRevealedLogCount(Number.MAX_SAFE_INTEGER);
           return;
         }
         return;
       }
-      if (e.key === ' ' && state.phase === 'dialogue') {
+      if (e.key === ' ' && (state.phase === 'dialogue' || state.phase === 'room_hub')) {
         e.preventDefault();
         setSkipSignal((s) => s + 1);
+        setRevealedLogCount(Number.MAX_SAFE_INTEGER);
         return;
       }
       if (e.key === '/' && state.phase === 'dialogue') {
@@ -954,6 +1232,8 @@ export default function App() {
     checkpointModalOpen,
     contextDrawerOpen,
     menuOpen,
+    doorTransition,
+    dismissDoorTransitionNow,
     handleToggleTheme,
     handleToggleAudio,
     handleChooseMove,
@@ -1460,26 +1740,59 @@ export default function App() {
       {/* CENTER SERENE STAGE */}
       <main ref={streamContainerRef} className="stage-stream" aria-label="对话舞台">
         <div className="stage-stream-inner">
-          {state.log.map((entry, idx) => (
+          {state.log.slice(0, Math.min(state.log.length, revealedLogCount)).map((entry, idx, arr) => (
             <DialogueCard
               key={entry.id}
               entry={entry}
               isLatest={idx >= latestTurnLogStart}
               skipSignal={skipSignal}
+              onStreamComplete={
+                idx === arr.length - 1 && revealedLogCount < state.log.length
+                  ? () => setRevealedLogCount((prev) => Math.max(prev, idx + 2))
+                  : undefined
+              }
             />
           ))}
 
-          {/* Free-roam Apartment Corridor Door Selector */}
-          {state.phase === 'room_hub' && (
-            <RoomHubPanel
-              cycle={state.cycle}
-              visitsRemaining={state.visitsRemainingTonight}
-              doors={availableDoors}
-              trust={state.metrics.trust}
-              onEnterRoom={handleEnterRoom}
-              onEndNightEarly={handleEndNightEarly}
-            />
-          )}
+          {/* 0ms Instant Optimistic Send + Real-Time SSE Streaming Cards */}
+          {liveStreamTurn && <LiveSseTurnView turn={liveStreamTurn} />}
+
+          {/* Free-roam Apartment Corridor Door Selector (appears right after sequential turn cards finish) */}
+          {state.phase === 'room_hub' &&
+            !liveStreamTurn &&
+            revealedLogCount < state.log.length && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  padding: '6px 0',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm mono"
+                  onClick={() => {
+                    setSkipSignal((s) => s + 1);
+                    setRevealedLogCount(Number.MAX_SAFE_INTEGER);
+                  }}
+                >
+                  正在逐条流出回应 · 点击或按 Space 立即展开
+                </button>
+              </div>
+            )}
+
+          {state.phase === 'room_hub' &&
+            !liveStreamTurn &&
+            revealedLogCount >= state.log.length && (
+              <RoomHubPanel
+                cycle={state.cycle}
+                visitsRemaining={state.visitsRemainingTonight}
+                doors={availableDoors}
+                trust={state.metrics.trust}
+                onEnterRoom={handleEnterRoom}
+                onEndNightEarly={handleEndNightEarly}
+              />
+            )}
 
           {/* Midnight Group Deduction Tribunal (Werewolf-style social clash) */}
           {state.phase === 'tribunal' && activeTribunal && (
@@ -1527,7 +1840,49 @@ export default function App() {
       {state.phase === 'dialogue' && currentScene && (
         <section className="stage-composer" aria-label="回应区域">
           <div className="stage-composer-inner">
-            {state.pendingTribunalReady ? (
+            {liveStreamTurn ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '8px 4px',
+                }}
+              >
+                <span className="mono live-sse-badge">
+                  <span className="live-sse-dot" aria-hidden="true" />
+                  已发出 · 正在通过 SSE 逐条流出内心草稿与住户回应…
+                </span>
+                <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  {liveStreamTurn.modelLabel}
+                </span>
+              </div>
+            ) : state.pendingTribunalReady && revealedLogCount < state.log.length ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '6px 2px',
+                }}
+              >
+                <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                  正在逐条流出本轮回应…
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm mono"
+                  onClick={() => {
+                    setSkipSignal((s) => s + 1);
+                    setRevealedLogCount(Number.MAX_SAFE_INTEGER);
+                  }}
+                >
+                  立即展开（Space）
+                </button>
+              </div>
+            ) : state.pendingTribunalReady ? (
               <div
                 style={{
                   display: 'flex',
@@ -1769,6 +2124,16 @@ export default function App() {
           onLoadSlot={handleLoadSlot}
           onClearSlot={handleClearSlot}
           onClose={() => setSettingsModal((p) => ({ ...p, open: false }))}
+        />
+      )}
+
+      {doorTransition && (
+        <RoomTransitionOverlay
+          state={state}
+          target={doorTransition.target}
+          ready={doorTransition.ready}
+          leaving={doorTransition.leaving}
+          onSkip={dismissDoorTransitionNow}
         />
       )}
 

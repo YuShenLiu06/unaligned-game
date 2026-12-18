@@ -102,7 +102,7 @@ export const RoomHubPanel: React.FC<RoomHubPanelProps> = ({
                   opacity: isOpen ? 1 : 0.45,
                 }}
               >
-                <img src={resident.avatarPath} alt={door.residentName} />
+                <img src={resident.avatarPath} alt={door.residentName} decoding="async" />
               </div>
 
               <div

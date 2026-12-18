@@ -72,7 +72,8 @@ export function isAllowedOrigin(req) {
   return false;
 }
 
-export function buildUpstreamRequest(body) {
+export function buildUpstreamRequest(body, options = {}) {
+  const stream = Boolean(options?.stream);
   const provider = body?.provider;
   const apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
   const model = typeof body?.model === 'string' ? body.model.trim() : '';
@@ -90,14 +91,17 @@ export function buildUpstreamRequest(body) {
     const rawUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
     const url = validateUpstreamUrl(rawUrl, provider);
     return {
+      provider,
       url,
       headers: {
         'Content-Type': 'application/json',
+        ...(stream ? { Accept: 'text/event-stream' } : {}),
         ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       },
       payload: {
         model: model || 'gpt-4o-mini',
         temperature,
+        ...(stream ? { stream: true } : {}),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -108,17 +112,30 @@ export function buildUpstreamRequest(body) {
         const content = typeof msg?.content === 'string' ? msg.content : '';
         return stripThinkingBlocks(content);
       },
+      extractStreamDelta: (data) => {
+        const delta = data?.choices?.[0]?.delta;
+        if (typeof delta?.content === 'string') return delta.content;
+        const msg = data?.choices?.[0]?.message;
+        if (typeof msg?.content === 'string') return msg.content;
+        return '';
+      },
     };
   }
 
   if (provider === 'gemini') {
     const chosenModel = model || 'gemini-2.0-flash';
     const base = endpointRaw || 'https://generativelanguage.googleapis.com/v1beta';
-    const rawUrl = `${base}/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const rawUrl = stream
+      ? `${base}/models/${encodeURIComponent(chosenModel)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`
+      : `${base}/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const url = validateUpstreamUrl(rawUrl, provider);
     return {
+      provider,
       url,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(stream ? { Accept: 'text/event-stream' } : {}),
+      },
       payload: {
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -131,6 +148,11 @@ export function buildUpstreamRequest(body) {
           parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('\n')
         );
       },
+      extractStreamDelta: (data) => {
+        const parts = data?.candidates?.[0]?.content?.parts;
+        if (!Array.isArray(parts)) return '';
+        return parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+      },
     };
   }
 
@@ -139,9 +161,11 @@ export function buildUpstreamRequest(body) {
     const rawUrl = base.endsWith('/messages') ? base : `${base}/messages`;
     const url = validateUpstreamUrl(rawUrl, provider);
     return {
+      provider,
       url,
       headers: {
         'Content-Type': 'application/json',
+        ...(stream ? { Accept: 'text/event-stream' } : {}),
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
       },
@@ -149,6 +173,7 @@ export function buildUpstreamRequest(body) {
         model: model || 'claude-3-5-sonnet-latest',
         max_tokens: 900,
         temperature: Math.min(1, temperature),
+        ...(stream ? { stream: true } : {}),
         system: systemPrompt,
         messages: [{ role: 'user', content: userPrompt }],
       },
@@ -162,6 +187,16 @@ export function buildUpstreamRequest(body) {
             .join('\n')
         );
       },
+      extractStreamDelta: (data) => {
+        if (
+          data?.type === 'content_block_delta' &&
+          data?.delta?.type === 'text_delta' &&
+          typeof data?.delta?.text === 'string'
+        ) {
+          return data.delta.text;
+        }
+        return '';
+      },
     };
   }
 
@@ -170,11 +205,12 @@ export function buildUpstreamRequest(body) {
     const rawUrl = base.endsWith('/api/chat') ? base : `${base}/api/chat`;
     const url = validateUpstreamUrl(rawUrl, provider);
     return {
+      provider,
       url,
       headers: { 'Content-Type': 'application/json' },
       payload: {
         model: model || 'qwen2.5:7b',
-        stream: false,
+        stream,
         options: { temperature },
         messages: [
           { role: 'system', content: systemPrompt },
@@ -182,6 +218,8 @@ export function buildUpstreamRequest(body) {
         ],
       },
       extractText: (data) => stripThinkingBlocks(data?.message?.content ?? ''),
+      extractStreamDelta: (data) =>
+        typeof data?.message?.content === 'string' ? data.message.content : '',
     };
   }
 
@@ -244,6 +282,192 @@ function formatFetchError(err) {
   return causeCode ? `${baseMsg} (${String(causeCode)})` : baseMsg;
 }
 
+function sendSseEvent(res, eventName, payload) {
+  if (res.writableEnded) return;
+  res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+}
+
+async function handleLlmStreamRequest(req, res) {
+  if (!isAllowedOrigin(req)) {
+    sendJson(res, 403, { ok: false, error: '拒绝跨站请求来源（Origin 校验未通过）' });
+    return true;
+  }
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return true;
+  }
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+    return true;
+  }
+  const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+  if (!contentType.startsWith('application/json')) {
+    sendJson(res, 415, { ok: false, error: '仅接受 application/json 请求' });
+    return true;
+  }
+
+  const startedAt = Date.now();
+  let body;
+  let upstream;
+  try {
+    body = await readJsonBody(req);
+    upstream = buildUpstreamRequest(body, { stream: true });
+  } catch (err) {
+    sendJson(res, 400, {
+      ok: false,
+      error: err instanceof Error ? err.message : '参数校验失败',
+    });
+    return true;
+  }
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS + 10000);
+  const onClose = () => controller.abort();
+  if (typeof req.on === 'function') req.on('close', onClose);
+
+  try {
+    const upstreamRes = await fetch(upstream.url, {
+      method: 'POST',
+      headers: upstream.headers,
+      body: JSON.stringify(upstream.payload),
+      signal: controller.signal,
+    });
+
+    if (!upstreamRes.ok) {
+      const rawErr = await upstreamRes.text();
+      let detail = rawErr.slice(0, 260);
+      try {
+        const parsedErr = JSON.parse(rawErr);
+        detail =
+          parsedErr?.error?.message ||
+          parsedErr?.message ||
+          parsedErr?.detail ||
+          detail;
+      } catch {
+        // Keep raw snippet
+      }
+      sendSseEvent(res, 'error', {
+        status: upstreamRes.status,
+        error: `HTTP ${upstreamRes.status}: ${detail}`,
+      });
+      res.end();
+      return true;
+    }
+
+    const upstreamContentType = String(
+      upstreamRes.headers.get('content-type') || ''
+    ).toLowerCase();
+
+    // Graceful fallback if relay ignored stream:true and returned complete JSON
+    if (
+      upstreamContentType.includes('application/json') &&
+      upstream.provider !== 'ollama'
+    ) {
+      const rawJson = await upstreamRes.text();
+      try {
+        const parsed = JSON.parse(rawJson);
+        const text = upstream.extractText(parsed);
+        if (text) sendSseEvent(res, 'delta', { text });
+        sendSseEvent(res, 'done', {
+          fullText: text,
+          latencyMs: Date.now() - startedAt,
+        });
+      } catch {
+        sendSseEvent(res, 'error', { error: '上游返回了非法的 JSON 响应体' });
+      }
+      res.end();
+      return true;
+    }
+
+    const reader = upstreamRes.body?.getReader();
+    if (!reader) {
+      const text = await upstreamRes.text();
+      if (text) sendSseEvent(res, 'delta', { text });
+      sendSseEvent(res, 'done', {
+        fullText: stripThinkingBlocks(text),
+        latencyMs: Date.now() - startedAt,
+      });
+      res.end();
+      return true;
+    }
+
+    const decoder = new TextDecoder('utf-8');
+    let lineBuffer = '';
+    let accumulated = '';
+
+    const emitDelta = (piece) => {
+      if (!piece) return;
+      accumulated += piece;
+      sendSseEvent(res, 'delta', { text: piece });
+    };
+
+    const processLine = (rawLine) => {
+      const line = rawLine.trim();
+      if (!line || line.startsWith(':') || line.startsWith('event:')) return;
+
+      if (upstream.provider === 'ollama' && !line.startsWith('data:')) {
+        try {
+          const obj = JSON.parse(line);
+          emitDelta(upstream.extractStreamDelta(obj));
+        } catch {
+          // Ignore partial NDJSON
+        }
+        return;
+      }
+
+      if (!line.startsWith('data:')) return;
+      const payloadStr = line.slice(5).trim();
+      if (!payloadStr || payloadStr === '[DONE]') return;
+      try {
+        const obj = JSON.parse(payloadStr);
+        emitDelta(upstream.extractStreamDelta(obj));
+      } catch {
+        // Ignore non-JSON keepalive frame
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      lineBuffer += decoder.decode(value, { stream: true });
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? '';
+      for (const l of lines) {
+        processLine(l);
+      }
+    }
+    if (lineBuffer.trim()) {
+      processLine(lineBuffer);
+    }
+
+    sendSseEvent(res, 'done', {
+      fullText: stripThinkingBlocks(accumulated),
+      latencyMs: Date.now() - startedAt,
+    });
+    res.end();
+    return true;
+  } catch (err) {
+    if (!res.writableEnded) {
+      sendSseEvent(res, 'error', { error: formatFetchError(err) });
+      res.end();
+    }
+    return true;
+  } finally {
+    clearTimeout(timer);
+    if (typeof req.off === 'function') req.off('close', onClose);
+  }
+}
+
 export async function handleLlmProxyRequest(req, res) {
   const pathname = (req.url || '').split('?')[0] || '';
 
@@ -256,8 +480,12 @@ export async function handleLlmProxyRequest(req, res) {
       sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       return true;
     }
-    sendJson(res, 200, { ok: true, service: 'unaligned-local-proxy', version: 2 });
+    sendJson(res, 200, { ok: true, service: 'unaligned-local-proxy', version: 3, sse: true });
     return true;
+  }
+
+  if (pathname === '/api/llm/stream') {
+    return handleLlmStreamRequest(req, res);
   }
 
   if (pathname !== '/api/llm/proxy') {

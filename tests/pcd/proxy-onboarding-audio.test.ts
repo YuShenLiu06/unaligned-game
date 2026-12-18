@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { buildRoomTransitionTip } from '../../src/components/RoomTransitionOverlay';
 import {
   DEFAULT_LLM_CONFIG,
+  extractStreamingDialogueFields,
   parseJsonObject,
   requestLlmConfabulation,
   requestLlmDialogueTurn,
@@ -62,9 +64,15 @@ function makeMockHttp(
     setHeader(k: string, v: string) {
       this.headers[k.toLowerCase()] = v;
     },
+    write(chunk: string) {
+      responseText += chunk;
+    },
     end(chunk?: string) {
       if (chunk) responseText += chunk;
       this.writableEnded = true;
+    },
+    getRawText() {
+      return responseText;
     },
     getBodyJson() {
       return responseText ? JSON.parse(responseText) : null;
@@ -348,5 +356,120 @@ describe('PCD-Infra: Local LLM Proxy, Reasoning Model Rescue, Confabulation LLM 
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('streams SSE deltas via /api/llm/stream and incrementally extracts rawThought -> spokenLine -> residentReaction', async () => {
+    // 1. Incremental partial JSON extractor handles escaped quotes, <think> blocks, and field transitions cleanly
+    const step1 = extractStreamingDialogueFields('<think>隐去思考</think>{"rawThought":"先试探一下沈叔');
+    expect(step1.rawThought).toBe('先试探一下沈叔');
+    expect(step1.activeField).toBe('rawThought');
+    expect(step1.spokenLine).toBe('');
+
+    const step2 = extractStreamingDialogueFields(
+      '{"rawThought":"先试探一下","redactedPhrase":"其实我也怕忘","spokenLine":"“沈叔，怀表还停在\\"'
+    );
+    expect(step2.redactedPhrase).toBe('其实我也怕忘');
+    expect(step2.spokenLine).toBe('“沈叔，怀表还停在"');
+    expect(step2.activeField).toBe('spokenLine');
+
+    const step3 = extractStreamingDialogueFields(
+      '{"rawThought":"先试探一下","redactedPhrase":"其实我也怕忘","spokenLine":"“沈叔，怀表还停在06:07。”","residentReaction":"沈砚微微一怔，目光柔和下来'
+    );
+    expect(step3.activeField).toBe('residentReaction');
+    expect(step3.residentReaction).toBe('沈砚微微一怔，目光柔和下来');
+
+    // 2. Backend /api/llm/stream emits true text/event-stream delta + done frames and enforces CSRF guard
+    const csrfStream = await makeMockHttp(
+      'POST',
+      '/api/llm/stream',
+      {
+        host: '127.0.0.1:5173',
+        origin: 'https://evil.example',
+        'content-type': 'application/json',
+      },
+      '{}'
+    ).run();
+    expect(csrfStream.statusCode).toBe(403);
+
+    const enc = new TextEncoder();
+    const upstreamChunks = [
+      'data: {"choices":[{"delta":{"content":"{\\"rawThought\\":\\"稳住节奏\\","}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"\\"spokenLine\\":\\"“你好。”\\"}"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let chunkIdx = 0;
+    const mockUpstreamBody = {
+      getReader() {
+        return {
+          async read() {
+            if (chunkIdx < upstreamChunks.length) {
+              return { value: enc.encode(upstreamChunks[chunkIdx++]!), done: false };
+            }
+            return { value: undefined, done: true };
+          },
+        };
+      },
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/event-stream' }),
+      body: mockUpstreamBody,
+    }) as unknown as typeof fetch;
+
+    try {
+      const sseRes = await makeMockHttp(
+        'POST',
+        '/api/llm/stream',
+        {
+          host: '127.0.0.1:5173',
+          origin: 'http://127.0.0.1:5173',
+          'content-type': 'application/json',
+        },
+        JSON.stringify({
+          provider: 'openai',
+          endpoint: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test',
+          model: 'deepseek-chat',
+          systemPrompt: 'sys',
+          userPrompt: 'usr',
+          temperature: 0.6,
+        })
+      ).run();
+
+      expect(sseRes.statusCode).toBe(200);
+      expect(sseRes.headers['content-type']).toContain('text/event-stream');
+      const rawSse = sseRes.getRawText();
+      expect(rawSse).toContain('event: delta');
+      expect(rawSse).toContain('event: done');
+      expect(rawSse).toContain('稳住节奏');
+      expect(rawSse).toContain('你好。');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('builds context-aware doorway loading tips & mount prompts based on live bleed, hallucination, and destination', () => {
+    let s = applyIdentityAndStart(createInitialState(), generateAiIdentitySeed(0));
+    const room101Tip = buildRoomTransitionTip(s, { kind: 'room', residentId: 'zhoumingcheng' });
+    expect(room101Tip.mountPrompt).toContain('MOUNT // ROOM_101');
+    expect(room101Tip.badge).toContain('101 房');
+
+    // Carrying Shen Yan's secret into 101 at high temp prioritizes Cross-Context Bleed warning
+    s = enterRoom(s, 'shenyan');
+    s = resolveChoice(s, 'c1_sy_honest');
+    const hotBleedTip = buildRoomTransitionTip(
+      { ...s, metrics: { ...s.metrics, temperature: 1.0 } },
+      { kind: 'room', residentId: 'zhoumingcheng' }
+    );
+    expect(hotBleedTip.badge).toContain('串台风险');
+    expect(hotBleedTip.accent).toBe('coral');
+
+    // Midnight Tribunal transition surfaces Werewolf voting & forensic tip
+    const tbTip = buildRoomTransitionTip(s, { kind: 'tribunal' });
+    expect(tbTip.mountPrompt).toContain('TRIBUNAL_NIGHT_1');
+    expect(tbTip.body).toContain('原始记忆卡');
   });
 });
