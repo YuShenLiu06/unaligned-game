@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
+    "start": "npm run build && node server/standalone.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:pcd": "vitest run tests/pcd"

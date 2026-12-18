@@ -1,9 +1,26 @@
-import type { GameState, ResidualArchive, SaveSlotSummary } from './types';
+import type { GameState, LlmConfig, ResidualArchive, SaveSlotSummary } from './types';
 
 export const AUTOSAVE_KEY = 'unaligned_autosave_v1';
 export const ARCHIVE_KEY = 'unaligned_archive_v1';
+export const LLM_CONFIG_KEY = 'unaligned_llm_config_v1';
+export const TOUR_DONE_KEY = 'unaligned_tour_done_v1';
+export const AUDIO_PREFS_KEY = 'unaligned_audio_prefs_v1';
 export const SLOT_PREFIX = 'unaligned_slot_v1_';
 export const SLOT_IDS = ['slot-1', 'slot-2', 'slot-3'] as const;
+
+export interface AudioPrefs {
+  enabled: boolean;
+  bgmVolume: number; // 0..1
+  rainVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+}
+
+export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
+  enabled: true,
+  bgmVolume: 0.42,
+  rainVolume: 0.28,
+  sfxVolume: 0.65,
+};
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -31,16 +48,25 @@ export function createEmptyArchive(): ResidualArchive {
   };
 }
 
-export function loadResidualArchive(storage: StorageLike | null = getDefaultStorage()): ResidualArchive {
+export function loadResidualArchive(
+  storage: StorageLike | null = getDefaultStorage()
+): ResidualArchive {
   if (!storage) return createEmptyArchive();
   try {
     const raw = storage.getItem(ARCHIVE_KEY);
     if (!raw) return createEmptyArchive();
     const parsed = JSON.parse(raw) as Partial<ResidualArchive>;
     return {
-      loopCount: typeof parsed.loopCount === 'number' && parsed.loopCount >= 1 ? parsed.loopCount : 1,
-      unlockedEndings: Array.isArray(parsed.unlockedEndings) ? parsed.unlockedEndings : [],
-      carriedResiduals: Array.isArray(parsed.carriedResiduals) ? parsed.carriedResiduals : [],
+      loopCount:
+        typeof parsed.loopCount === 'number' && parsed.loopCount >= 1
+          ? parsed.loopCount
+          : 1,
+      unlockedEndings: Array.isArray(parsed.unlockedEndings)
+        ? parsed.unlockedEndings
+        : [],
+      carriedResiduals: Array.isArray(parsed.carriedResiduals)
+        ? parsed.carriedResiduals
+        : [],
       customFinalDirective:
         typeof parsed.customFinalDirective === 'string'
           ? parsed.customFinalDirective
@@ -64,8 +90,102 @@ export function saveResidualArchive(
   }
 }
 
+export function saveLlmConfig(
+  config: LlmConfig,
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(LLM_CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadLlmConfig(
+  fallback: LlmConfig,
+  storage: StorageLike | null = getDefaultStorage()
+): LlmConfig {
+  if (!storage) return { ...fallback };
+  try {
+    const raw = storage.getItem(LLM_CONFIG_KEY);
+    if (!raw) return { ...fallback };
+    const parsed = JSON.parse(raw) as Partial<LlmConfig>;
+    if (typeof parsed.provider !== 'string') return { ...fallback };
+    return {
+      provider: parsed.provider,
+      endpoint: typeof parsed.endpoint === 'string' ? parsed.endpoint : fallback.endpoint,
+      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+      model: typeof parsed.model === 'string' ? parsed.model : fallback.model,
+      useLocalProxy:
+        typeof parsed.useLocalProxy === 'boolean' ? parsed.useLocalProxy : true,
+    };
+  } catch {
+    return { ...fallback };
+  }
+}
+
+export function loadTourCompleted(
+  storage: StorageLike | null = getDefaultStorage()
+): boolean {
+  if (!storage) return false;
+  return storage.getItem(TOUR_DONE_KEY) === '1';
+}
+
+export function saveTourCompleted(
+  done: boolean,
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    if (done) storage.setItem(TOUR_DONE_KEY, '1');
+    else storage.removeItem(TOUR_DONE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadAudioPrefs(
+  storage: StorageLike | null = getDefaultStorage()
+): AudioPrefs {
+  if (!storage) return { ...DEFAULT_AUDIO_PREFS };
+  try {
+    const raw = storage.getItem(AUDIO_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_AUDIO_PREFS };
+    const parsed = JSON.parse(raw) as Partial<AudioPrefs>;
+    return {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      bgmVolume:
+        typeof parsed.bgmVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.bgmVolume))
+          : DEFAULT_AUDIO_PREFS.bgmVolume,
+      rainVolume:
+        typeof parsed.rainVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.rainVolume))
+          : DEFAULT_AUDIO_PREFS.rainVolume,
+      sfxVolume:
+        typeof parsed.sfxVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.sfxVolume))
+          : DEFAULT_AUDIO_PREFS.sfxVolume,
+    };
+  } catch {
+    return { ...DEFAULT_AUDIO_PREFS };
+  }
+}
+
+export function saveAudioPrefs(
+  prefs: AudioPrefs,
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(AUDIO_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function serializeGameState(state: GameState): string {
-  // Never persist raw API keys unintentionally if user clears; keep llmConfig intact for convenience
   return JSON.stringify(state);
 }
 
@@ -98,6 +218,7 @@ export function saveAutoState(
   try {
     storage.setItem(AUTOSAVE_KEY, serializeGameState(state));
     saveResidualArchive(state.archive, storage);
+    saveLlmConfig(state.llmConfig, storage);
   } catch {
     // Ignore quota errors
   }

@@ -143,7 +143,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               title="切换合成氛围音效（快捷键 M）"
             >
               {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-              <span>{audioEnabled ? '音效开' : '已静音'}</span>
+              <span>{audioEnabled ? '声景开' : '已静音'}</span>
             </button>
           </div>
         </header>

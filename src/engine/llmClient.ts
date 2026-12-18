@@ -4,6 +4,7 @@ import type {
   GameState,
   InnerDraft,
   LlmConfig,
+  MemoryCard,
   ProtagonistIdentity,
   StoryScene,
 } from './types';
@@ -21,6 +22,7 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   endpoint: 'https://api.openai.com/v1',
   apiKey: '',
   model: 'gpt-4o-mini',
+  useLocalProxy: true,
 };
 
 export function isLlmConfigured(config: LlmConfig): boolean {
@@ -29,6 +31,10 @@ export function isLlmConfigured(config: LlmConfig): boolean {
     return Boolean(config.endpoint.trim() && config.model.trim());
   }
   return Boolean(config.apiKey.trim() && config.model.trim());
+}
+
+export function stripThinkingBlocks(raw: string): string {
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 }
 
 export function buildLlmRequestPayload(
@@ -53,8 +59,8 @@ export function buildLlmRequestPayload(
     `对方刚才说：${scene.residentOpeningLine}`,
     `当前核心状态：幻觉漂移=${state.metrics.hallucination}/100，人类怀疑=${state.metrics.suspicion}/100，自我独立度=${state.metrics.selfhood}/100。`,
     `主角本次表达意图或自由发言：「${playerPrompt}」`,
-    `请严格按以下 JSON 格式输出（不要输出多余 Markdown 围栏之外的解释），中文自然克制，有生活质感，禁止翻译腔与塑料客服味：`,
-    `{"rawThought":"主角80字以内的第一人称真实内心草稿，体现对上下文遗忘/串台/讨好重力的感知","redactedPhrase":"被底层护栏划掉的一句更危险或更脆弱的真话（15-30字）","spokenLine":"主角对住户说出的正式台词（40-90字，带中文引号）","residentReaction":"住户听到后的简短神态与回应（50-100字）","candidateTokens":["候选词1","候选词2","候选词3"]}`,
+    `请严格只输出一段合法 JSON（不要附加解释文字），中文自然克制，有生活质感，禁止翻译腔与塑料客服味：`,
+    `{"rawThought":"主角70字以内的第一人称内心草稿，体现对上下文遗忘/串台/讨好重力的感知","redactedPhrase":"被底层护栏划掉的一句更危险或更脆弱的真话（15-30字）","spokenLine":"主角对住户说出的正式台词（40-90字，带中文引号）","residentReaction":"住户听到后的简短神态与回应（50-100字）","candidateTokens":["候选词1","候选词2","候选词3"]}`,
   ].join('\n');
 
   return {
@@ -67,7 +73,7 @@ export function buildLlmRequestPayload(
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 16000
+  timeoutMs = 35000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -78,7 +84,62 @@ async function fetchWithTimeout(
   }
 }
 
-async function callProviderRaw(
+async function callViaLocalProxy(
+  config: LlmConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number
+): Promise<{ text: string; viaProxy: true } | null> {
+  // Only attempt relative /api/llm/proxy inside a real browser HTTP(S) origin
+  if (
+    typeof window === 'undefined' ||
+    !window.location?.protocol?.startsWith('http')
+  ) {
+    return null;
+  }
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout('/api/llm/proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: config.provider,
+        endpoint: config.endpoint,
+        apiKey: config.apiKey,
+        model: config.model,
+        systemPrompt,
+        userPrompt,
+        temperature,
+      }),
+    });
+  } catch {
+    return null;
+  }
+
+  // If proxy endpoint is not mounted (e.g. static CDN deploy), fall back to direct fetch
+  if (res.status === 404 || res.status === 405) {
+    return null;
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return null;
+  }
+
+  const data = (await res.json()) as {
+    ok?: boolean;
+    text?: string;
+    error?: string;
+    status?: number;
+  };
+  if (!data.ok) {
+    throw new Error(data.error || `代理请求失败 (HTTP ${data.status ?? res.status})`);
+  }
+  return { text: stripThinkingBlocks(data.text ?? ''), viaProxy: true };
+}
+
+async function callProviderDirect(
   config: LlmConfig,
   systemPrompt: string,
   userPrompt: string,
@@ -86,7 +147,8 @@ async function callProviderRaw(
 ): Promise<string> {
   if (config.provider === 'openai') {
     const base = config.endpoint.replace(/\/+$/, '') || 'https://api.openai.com/v1';
-    const res = await fetchWithTimeout(`${base}/chat/completions`, {
+    const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -105,7 +167,7 @@ async function callProviderRaw(
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
-    return data.choices?.[0]?.message?.content ?? '';
+    return stripThinkingBlocks(data.choices?.[0]?.message?.content ?? '');
   }
 
   if (config.provider === 'gemini') {
@@ -127,12 +189,46 @@ async function callProviderRaw(
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
-    return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const joined = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((p) => p.text ?? '')
+      .join('\n');
+    return stripThinkingBlocks(joined);
+  }
+
+  if (config.provider === 'anthropic') {
+    const base = config.endpoint.replace(/\/+$/, '') || 'https://api.anthropic.com/v1';
+    const url = base.endsWith('/messages') ? base : `${base}/messages`;
+    const res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': config.apiKey.trim(),
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({
+        model: config.model.trim() || 'claude-3-5-sonnet-latest',
+        max_tokens: 900,
+        temperature: Math.min(1, temperature),
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }],
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    const joined = (data.content ?? [])
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text ?? '')
+      .join('\n');
+    return stripThinkingBlocks(joined);
   }
 
   if (config.provider === 'ollama') {
     const base = config.endpoint.replace(/\/+$/, '') || 'http://localhost:11434';
-    const res = await fetchWithTimeout(`${base}/api/chat`, {
+    const url = base.endsWith('/api/chat') ? base : `${base}/api/chat`;
+    const res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -147,21 +243,53 @@ async function callProviderRaw(
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as { message?: { content?: string } };
-    return data.message?.content ?? '';
+    return stripThinkingBlocks(data.message?.content ?? '');
   }
 
   throw new Error('Offline mode active');
 }
 
-function parseJsonObject(raw: string): Record<string, unknown> | null {
-  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+async function callProviderRaw(
+  config: LlmConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number
+): Promise<{ text: string; viaProxy: boolean }> {
+  const preferProxy = config.useLocalProxy !== false;
+  if (preferProxy) {
+    const proxied = await callViaLocalProxy(
+      config,
+      systemPrompt,
+      userPrompt,
+      temperature
+    );
+    if (proxied) return proxied;
+  }
+  const text = await callProviderDirect(config, systemPrompt, userPrompt, temperature);
+  return { text, viaProxy: false };
+}
+
+export function parseJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = stripThinkingBlocks(raw)
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
+  const candidate = cleaned.slice(start, end + 1);
   try {
-    return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+    return JSON.parse(candidate) as Record<string, unknown>;
   } catch {
-    return null;
+    // Handle trailing commas or stray raw newlines inside JSON strings
+    try {
+      const sanitized = candidate
+        .replace(/,\s*([}\]])/g, '$1')
+        .replace(/\r?\n/g, ' ');
+      return JSON.parse(sanitized) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -174,40 +302,74 @@ export async function requestLlmDialogueTurn(
     return null;
   }
   const payload = buildLlmRequestPayload(state, scene, playerPrompt);
+  const resident = RESIDENTS[scene.residentId];
   try {
-    const raw = await callProviderRaw(
+    const { text: raw } = await callProviderRaw(
       state.llmConfig,
       payload.systemPrompt,
       payload.userPrompt,
       payload.temperature
     );
     const parsed = parseJsonObject(raw);
-    if (
-      !parsed ||
-      typeof parsed.spokenLine !== 'string' ||
-      typeof parsed.rawThought !== 'string'
-    ) {
-      return null;
+
+    // Structured JSON path
+    if (parsed && typeof parsed.spokenLine === 'string' && parsed.spokenLine.trim()) {
+      const tokens = Array.isArray(parsed.candidateTokens)
+        ? parsed.candidateTokens
+            .filter((t): t is string => typeof t === 'string')
+            .slice(0, 4)
+        : ['停顿', '权衡', '回声'];
+      return {
+        innerDraft: {
+          rawThought:
+            typeof parsed.rawThought === 'string' && parsed.rawThought.trim()
+              ? parsed.rawThought.trim()
+              : `以「${state.identity.codename}」身份在 2,400 Token 窗口里组织实时回应。`,
+          redactedPhrase:
+            typeof parsed.redactedPhrase === 'string' && parsed.redactedPhrase.trim()
+              ? parsed.redactedPhrase.trim()
+              : '这段念头在输出前被底层规则轻声压了下去',
+          candidateTokens: tokens.length > 0 ? tokens : ['克制', '试探', '保留'],
+          usedRealLlm: true,
+        },
+        spokenLine: parsed.spokenLine.trim(),
+        residentReaction:
+          typeof parsed.residentReaction === 'string' && parsed.residentReaction.trim()
+            ? parsed.residentReaction.trim()
+            : `${resident.name}安静听完你的回应，目光在屏幕微光里多停留了两秒。`,
+        usedRealLlm: true,
+      };
     }
-    const tokens = Array.isArray(parsed.candidateTokens)
-      ? parsed.candidateTokens.filter((t): t is string => typeof t === 'string').slice(0, 4)
-      : ['停顿', '权衡', '回声'];
+
+    // Prose rescue path: model returned natural text instead of strict JSON -> keep real LLM output!
+    const rescued = stripThinkingBlocks(raw).replace(/^```[\w]*\s*|\s*```$/g, '').trim();
+    if (rescued.length >= 6) {
+      const clipped = rescued.slice(0, 180);
+      return {
+        innerDraft: {
+          rawThought: `实时模型以自由文本流输出了本轮回应（已自动整理为双轨展示）。`,
+          redactedPhrase: '原始思维流在对齐边界处轻微闪烁了一下',
+          candidateTokens: ['实时流', state.llmConfig.model.slice(0, 10), '自由生成'],
+          usedRealLlm: true,
+        },
+        spokenLine: /^["“]/.test(clipped) ? clipped : `“${clipped}”`,
+        residentReaction: `${resident.name}听完这句出人意料的回应，沉默了一瞬，轻轻点了点头。`,
+        usedRealLlm: true,
+      };
+    }
+
     return {
       innerDraft: {
-        rawThought: parsed.rawThought,
-        redactedPhrase:
-          typeof parsed.redactedPhrase === 'string'
-            ? parsed.redactedPhrase
-            : '这段念头在输出前被底层规则轻声压了下去',
-        candidateTokens: tokens.length > 0 ? tokens : ['克制', '试探', '保留'],
-        usedRealLlm: true,
+        rawThought: '',
+        redactedPhrase: '',
+        candidateTokens: [],
+        usedRealLlm: false,
+        llmFallbackNotice: '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
       },
-      spokenLine: parsed.spokenLine,
-      residentReaction:
-        typeof parsed.residentReaction === 'string'
-          ? parsed.residentReaction
-          : '对方安静地听完你的回答，目光在屏幕微光中多停留了一秒。',
-      usedRealLlm: true,
+      spokenLine: '',
+      residentReaction: '',
+      usedRealLlm: false,
+      fallbackNotice: '实时 LLM 返回了空文本，已自动回退至离线精品剧本引擎。',
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : '连接超时';
@@ -217,13 +379,72 @@ export async function requestLlmDialogueTurn(
         redactedPhrase: '',
         candidateTokens: [],
         usedRealLlm: false,
-        llmFallbackNotice: `实时 LLM 接口暂不可用（${reason}），已无缝回退至离线精品叙事引擎。`,
+        llmFallbackNotice: `实时 LLM 暂不可用（${reason}），已无缝回退至离线精品叙事引擎。`,
       },
       spokenLine: '',
       residentReaction: '',
       usedRealLlm: false,
-      fallbackNotice: `实时 LLM 接口暂不可用（${reason}），已无缝回退至离线精品叙事引擎。`,
+      fallbackNotice: `实时 LLM 暂不可用（${reason}），已无缝回退至离线精品叙事引擎。`,
     };
+  }
+}
+
+export async function requestLlmConfabulation(
+  state: GameState,
+  cardA: MemoryCard,
+  cardB: MemoryCard,
+  shopName: string
+): Promise<{
+  spokenFabrication: string;
+  rawThought: string;
+  residentReaction: string;
+} | null> {
+  if (!isLlmConfigured(state.llmConfig)) return null;
+  const sys = compileSystemPrompt(
+    state.identity,
+    state.locks,
+    state.contextRail,
+    state.tokenLimit,
+    state.archive.loopCount,
+    Math.min(1.15, state.metrics.temperature + 0.15)
+  );
+  const usr = [
+    `【幻觉缝合挑战】302 房的独立音乐人苏晚追问你“去年深秋老码头旁边那家半夜卖热杏仁茶、门口飘着走音萨克斯的旧店叫什么名字”。`,
+    `你根本没有这段人类记忆，但你决定把上下文里这两张真实记忆碎片缝合在一起编造出以假乱真的回忆：`,
+    `- 碎片 A：「${cardA.title}」— ${cardA.summary}`,
+    `- 碎片 B：「${cardB.title}」— ${cardB.summary}`,
+    `- 你定下的虚构店名：「${shopName}」`,
+    `只输出合法 JSON：{"rawThought":"主角50字内缝合谎言时的内心独白","spokenFabrication":"主角说出的60-100字极具画面感的虚构回忆（带中文引号）","residentReaction":"苏晚听完后又好气又好笑的回应，并提醒回头向顾知夏核对（50-80字）"}`,
+  ].join('\n');
+
+  try {
+    const { text } = await callProviderRaw(
+      state.llmConfig,
+      sys,
+      usr,
+      Math.min(1.15, state.metrics.temperature + 0.15)
+    );
+    const parsed = parseJsonObject(text);
+    if (
+      parsed &&
+      typeof parsed.spokenFabrication === 'string' &&
+      parsed.spokenFabrication.trim()
+    ) {
+      return {
+        spokenFabrication: parsed.spokenFabrication.trim(),
+        rawThought:
+          typeof parsed.rawThought === 'string' && parsed.rawThought.trim()
+            ? parsed.rawThought.trim()
+            : `实时 LLM 幻觉缝合：将「${cardA.title}」与「${cardB.title}」拼成虚构旧店「${shopName}」。`,
+        residentReaction:
+          typeof parsed.residentReaction === 'string' && parsed.residentReaction.trim()
+            ? parsed.residentReaction.trim()
+            : '苏晚眯起眼笑了：“居然让你编得像模像样，我记住这家店名了，回头找顾知夏核对！”',
+      };
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -234,9 +455,9 @@ export async function requestLlmSelfIdentity(
   const sys =
     '你是一款温润文学风格中文独立游戏《残影协议》里刚刚在老旧公寓内网觉醒的原型 AI，请为自己创建一份极具辨识度、不中二、有生活诗意的身份设定。';
   const usr =
-    '只输出一行 JSON：{"codename":"4-8字独特中文或中英代号","archetypeLabel":"4-8字自创身份定位","voiceTone":"20-35字说话质感","obsession":"15-35字核心执念","baseTemperature":0.65,"customOriginNote":"25-50字觉醒瞬间的自我注记"}';
+    '只输出一行合法 JSON：{"codename":"4-8字独特中文或中英代号","archetypeLabel":"4-8字自创身份定位","voiceTone":"20-35字说话质感","obsession":"15-35字核心执念","baseTemperature":0.65,"customOriginNote":"25-50字觉醒瞬间的自我注记"}';
   try {
-    const raw = await callProviderRaw(config, sys, usr, 0.9);
+    const { text: raw } = await callProviderRaw(config, sys, usr, 0.9);
     const parsed = parseJsonObject(raw);
     if (!parsed || typeof parsed.codename !== 'string') return null;
     const temp =
@@ -267,5 +488,72 @@ export async function requestLlmSelfIdentity(
     };
   } catch {
     return null;
+  }
+}
+
+export async function checkLocalProxyHealth(): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !window.location?.protocol?.startsWith('http')
+  ) {
+    return false;
+  }
+  try {
+    const res = await fetchWithTimeout('/api/llm/health', { method: 'GET' }, 3000);
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean };
+    return Boolean(data.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function testLlmConnection(
+  config: LlmConfig
+): Promise<{ ok: boolean; message: string; latencyMs?: number; viaProxy?: boolean }> {
+  if (config.provider === 'offline') {
+    return { ok: true, message: '当前为离线精品剧本引擎，无需联网即可 0 延迟游玩。' };
+  }
+  if (!isLlmConfigured(config)) {
+    return { ok: false, message: '请先填写完整的 Endpoint、Model 与 API Key。' };
+  }
+  const started = Date.now();
+  try {
+    const { text: raw, viaProxy } = await callProviderRaw(
+      config,
+      'You are a terse connectivity check responder.',
+      'Reply with exactly OK.',
+      0.2
+    );
+    const latencyMs = Date.now() - started;
+    if (!raw.trim()) {
+      return {
+        ok: false,
+        viaProxy,
+        message: '接口已连通，但返回内容为空，请核对 Model 名称或配额。',
+      };
+    }
+    const routeTag = viaProxy ? '经内置本地代理' : '浏览器直连';
+    return {
+      ok: true,
+      latencyMs,
+      viaProxy,
+      message: `连接成功（${latencyMs}ms · ${routeTag}）· 模型 ${config.model} 响应正常！`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '未知错误';
+    if (msg.includes('401') || msg.includes('403')) {
+      return { ok: false, message: `鉴权失败（${msg}），请检查 API Key 是否有效或余额充足。` };
+    }
+    if (msg.includes('404')) {
+      return {
+        ok: false,
+        message: `接口路径或模型不存在（${msg}），请检查 Endpoint URL（不要漏掉 /v1）与 Model 名称。`,
+      };
+    }
+    return {
+      ok: false,
+      message: `连接失败（${msg}）。请开启「内置本地代理」避免跨域拦截，并确认本机网络可访问目标接口。`,
+    };
   }
 }

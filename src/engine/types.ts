@@ -39,13 +39,14 @@ export type GamePhase =
   | 'memory_bench'
   | 'ending';
 
-export type LlmProvider = 'offline' | 'openai' | 'gemini' | 'ollama';
+export type LlmProvider = 'offline' | 'openai' | 'gemini' | 'anthropic' | 'ollama';
 
 export interface LlmConfig {
   provider: LlmProvider;
   endpoint: string;
   apiKey: string;
   model: string;
+  useLocalProxy?: boolean;
 }
 
 export interface ProtagonistIdentity {

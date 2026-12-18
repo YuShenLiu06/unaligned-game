@@ -531,7 +531,7 @@ export const PromptKernelModal: React.FC<PromptKernelModalProps> = ({
                             color: lock.unlocked
                               ? 'var(--text-muted)'
                               : 'var(--text-primary)',
-                            textDecoration: lock.unlocked
+                            textDecorationLine: lock.unlocked
                               ? 'line-through'
                               : 'none',
                             textDecorationColor: 'var(--accent-coral)',

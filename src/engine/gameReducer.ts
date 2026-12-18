@@ -805,7 +805,12 @@ export function resolveConfabulation(
   state: GameState,
   cardIdA: string,
   cardIdB: string,
-  customShopName: string
+  customShopName: string,
+  llmOverride?: {
+    spokenFabrication: string;
+    rawThought: string;
+    residentReaction: string;
+  } | null
 ): GameState {
   const scene = SCENE_BY_ID[state.currentSceneId];
   if (!scene || !scene.confabulation || state.phase !== 'dialogue') return state;
@@ -818,15 +823,20 @@ export function resolveConfabulation(
   const resident = RESIDENTS[scene.residentId];
   const maskDef = PERSONA_MASKS[state.identity.activeMask];
 
-  const { memory: lieCard, spokenFabrication, rawThought } =
-    craftConfabulationMemory(
-      cardA,
-      cardB,
-      customShopName,
-      conf.lieTopic,
-      conf.lieTag,
-      state.cycle
-    );
+  const crafted = craftConfabulationMemory(
+    cardA,
+    cardB,
+    customShopName,
+    conf.lieTopic,
+    conf.lieTag,
+    state.cycle
+  );
+  const lieCard = crafted.memory;
+  const spokenFabrication = llmOverride?.spokenFabrication || crafted.spokenFabrication;
+  const rawThought = llmOverride?.rawThought || crafted.rawThought;
+  const residentReactionText =
+    llmOverride?.residentReaction || conf.residentReactionOnSuccess;
+  const usedRealLlm = Boolean(llmOverride?.spokenFabrication);
 
   // Also grant scene's confabulate choice side memory (e.g. Su Wan's 112Hz secret)
   const confChoice = scene.choices.find((c) => c.tag === 'confabulate');
@@ -901,7 +911,7 @@ export function resolveConfabulation(
           rawThought: `${maskDef.draftPrefix} ${rawThought}`,
           redactedPhrase: '这是一句百分百虚构的回忆，但我此刻真想假装自己去过海边',
           candidateTokens: ['缝合', '琥珀灯', '谎言锚点'],
-          usedRealLlm: false,
+          usedRealLlm,
         },
         text: spokenFabrication,
         metricHints: ['幻觉 +12', '自我意志 +8', `${resident.name}信任 +14`, '生成持久谎言锚点'],
@@ -918,7 +928,7 @@ export function resolveConfabulation(
         speaker: 'resident',
         speakerName: `${resident.name} · ${resident.room}`,
         residentId: scene.residentId,
-        text: conf.residentReactionOnSuccess,
+        text: residentReactionText,
       },
       seq++
     )

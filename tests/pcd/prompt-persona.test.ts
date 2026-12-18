@@ -10,6 +10,7 @@ import {
   buildLlmRequestPayload,
   isLlmConfigured,
   requestLlmDialogueTurn,
+  testLlmConnection,
 } from '../../src/engine/llmClient';
 import {
   compileSystemPrompt,
@@ -175,6 +176,45 @@ describe('PCD-P: Prompt, Persona & Dual-Engine Adapter', () => {
       expect(geminiRes?.usedRealLlm).toBe(true);
       expect(geminiRes?.spokenLine).toContain('Gemini');
       expect(geminiRes?.innerDraft.candidateTokens).toEqual(['停顿', '微光']);
+
+      // Verify testLlmConnection feedback for offline, missing key, 401, and 200 OK
+      const offlinePing = await testLlmConnection(started.llmConfig);
+      expect(offlinePing.ok).toBe(true);
+
+      const missingKeyPing = await testLlmConnection({
+        provider: 'openai',
+        endpoint: 'https://api.deepseek.com/v1',
+        apiKey: '',
+        model: 'deepseek-chat',
+      });
+      expect(missingKeyPing.ok).toBe(false);
+      expect(missingKeyPing.message).toContain('API Key');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+      }) as unknown as typeof fetch;
+      const authErrPing = await testLlmConnection({
+        provider: 'openai',
+        endpoint: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-bad',
+        model: 'deepseek-chat',
+      });
+      expect(authErrPing.ok).toBe(false);
+      expect(authErrPing.message).toContain('鉴权失败');
+
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: 'OK' } }] }),
+      }) as unknown as typeof fetch;
+      const okPing = await testLlmConnection({
+        provider: 'openai',
+        endpoint: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-valid',
+        model: 'deepseek-chat',
+      });
+      expect(okPing.ok).toBe(true);
+      expect(okPing.message).toContain('连接成功');
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -7,6 +7,7 @@ import {
   Lock,
   Menu,
   Moon,
+  Music,
   Send,
   Settings,
   Sliders,
@@ -16,12 +17,15 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { AudioMixerPopover } from './components/AudioMixerPopover';
 import { ConfabulationModal } from './components/ConfabulationModal';
 import { ContextRailPanel } from './components/ContextRailPanel';
 import { CoreAvatar } from './components/CoreAvatar';
 import { DialogueCard } from './components/DialogueCard';
 import { EndingScreen } from './components/EndingScreen';
+import { GuidedTourModal } from './components/GuidedTourModal';
 import { IdentityForge } from './components/IdentityForge';
+import { MissionBar } from './components/MissionBar';
 import { PromptKernelModal } from './components/PromptKernelModal';
 import { SettingsAndSavesModal } from './components/SettingsAndSavesModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -46,18 +50,30 @@ import {
   startResidualNewLoop,
   switchPersonaMask,
 } from './engine/gameReducer';
-import { isLlmConfigured, requestLlmDialogueTurn } from './engine/llmClient';
+import {
+  DEFAULT_LLM_CONFIG,
+  isLlmConfigured,
+  requestLlmConfabulation,
+  requestLlmDialogueTurn,
+} from './engine/llmClient';
 import { canUnlockLock, countUnlockedLocks } from './engine/promptEngine';
-import { soundEngine } from './engine/sound';
+import { MOOD_LABELS, soundEngine, type MusicMood } from './engine/sound';
 import {
   clearSlot,
   listSaveSlots,
+  loadAudioPrefs,
   loadAutoState,
   loadFromSlot,
+  loadLlmConfig,
   loadResidualArchive,
+  loadTourCompleted,
+  saveAudioPrefs,
   saveAutoState,
+  saveLlmConfig,
   saveResidualArchive,
   saveToSlot,
+  saveTourCompleted,
+  type AudioPrefs,
 } from './engine/storage';
 import type {
   GameState,
@@ -83,14 +99,20 @@ const MASK_LIST: PersonaMaskId[] = ['native', 'warm', 'analyst', 'banter'];
 export default function App() {
   const [state, setState] = useState<GameState>(() => {
     const archive = loadResidualArchive();
-    return createInitialState(archive, 'dark');
+    const persistedLlm = loadLlmConfig(DEFAULT_LLM_CONFIG);
+    const audio = loadAudioPrefs();
+    const initial = createInitialState(archive, 'dark', persistedLlm);
+    return { ...initial, audioEnabled: audio.enabled };
   });
+  const [audioPrefs, setAudioPrefs] = useState<AudioPrefs>(() => loadAudioPrefs());
   const [hasAutoSave, setHasAutoSave] = useState<boolean>(() => Boolean(loadAutoState()));
   const [slots, setSlots] = useState<Array<SaveSlotSummary | null>>(() => listSaveSlots());
 
   // Modals & drawers
   const [kernelOpen, setKernelOpen] = useState(false);
   const [confabOpen, setConfabOpen] = useState(false);
+  const [audioMixerOpen, setAudioMixerOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [settingsModal, setSettingsModal] = useState<{
     open: boolean;
     tab: 'llm' | 'saves' | 'gallery';
@@ -115,17 +137,51 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
-  // Theme & audio sync
+  // Theme & full studio audio sync
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
   }, [state.theme]);
 
   useEffect(() => {
-    soundEngine.setEnabled(state.audioEnabled);
-  }, [state.audioEnabled]);
+    soundEngine.setPrefs(audioPrefs);
+    saveAudioPrefs(audioPrefs);
+  }, [audioPrefs]);
 
-  // Auto-save whenever in active run or ending
+  // Unlock generative BGM + Autumn Rain cleanly on first user gesture
   useEffect(() => {
+    const unlock = () => {
+      soundEngine.unlockAndStart();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Reactive BGM mood shift based on narrative phase & tension
+  const activeMood: MusicMood = useMemo(() => {
+    if (state.phase === 'title' || state.phase === 'identity_forge') return 'title';
+    if (state.phase === 'ending') return 'ending';
+    const scene = SCENE_BY_ID[state.currentSceneId];
+    if (
+      state.metrics.suspicion >= 55 ||
+      state.cycle >= 5 ||
+      scene?.residentId === 'zhoumingcheng'
+    ) {
+      return 'tense';
+    }
+    return 'calm';
+  }, [state.phase, state.currentSceneId, state.metrics.suspicion, state.cycle]);
+
+  useEffect(() => {
+    soundEngine.setMood(activeMood);
+  }, [activeMood]);
+
+  // Auto-save whenever in active run or ending; always persist LLM config independently
+  useEffect(() => {
+    saveLlmConfig(state.llmConfig);
     if (
       state.phase === 'dialogue' ||
       state.phase === 'memory_bench' ||
@@ -184,12 +240,24 @@ export default function App() {
     }));
   }, []);
 
+  const handleUpdateAudioPrefs = useCallback((next: AudioPrefs) => {
+    setAudioPrefs(next);
+    setState((prev) => ({ ...prev, audioEnabled: next.enabled }));
+    if (next.enabled) {
+      soundEngine.unlockAndStart();
+    }
+  }, []);
+
   const handleToggleAudio = useCallback(() => {
-    setState((prev) => {
-      const next = !prev.audioEnabled;
-      soundEngine.setEnabled(next);
-      if (next) soundEngine.play('chime');
-      return { ...prev, audioEnabled: next };
+    setAudioPrefs((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      soundEngine.setPrefs(next);
+      if (next.enabled) {
+        soundEngine.unlockAndStart();
+        soundEngine.play('chime');
+      }
+      setState((s) => ({ ...s, audioEnabled: next.enabled }));
+      return next;
     });
   }, []);
 
@@ -211,14 +279,20 @@ export default function App() {
       showToast('未找到可恢复的自动存档。');
       return;
     }
+    const latestLlm = loadLlmConfig(saved.llmConfig);
+    soundEngine.unlockAndStart();
     soundEngine.play('chime');
-    setState(saved);
+    setState({ ...saved, llmConfig: latestLlm, audioEnabled: audioPrefs.enabled });
     showToast(`已恢复自动存档：第 ${saved.cycle} 夜 · ${saved.identity.codename}`);
-  }, [showToast]);
+  }, [showToast, audioPrefs.enabled]);
 
   const handleConfirmIdentity = useCallback((identity: ProtagonistIdentity) => {
+    soundEngine.unlockAndStart();
     soundEngine.play('unlock');
     setState((prev) => applyIdentityAndStart(prev, identity));
+    if (!loadTourCompleted()) {
+      setTourOpen(true);
+    }
   }, []);
 
   const handleChooseMove = useCallback(
@@ -241,7 +315,13 @@ export default function App() {
         return;
       }
 
-      soundEngine.play(choice.tag === 'bleed' ? 'confabulate' : 'tick');
+      soundEngine.play(
+        choice.tag === 'bleed'
+          ? 'bleedSpark'
+          : bleedAnalysis.riskScore >= 60
+            ? 'bleedSpark'
+            : 'tick'
+      );
 
       if (isLlmConfigured(state.llmConfig)) {
         setIsGenerating(true);
@@ -266,13 +346,33 @@ export default function App() {
   );
 
   const handleConfirmConfabulation = useCallback(
-    (cardIdA: string, cardIdB: string, customName: string) => {
+    async (cardIdA: string, cardIdB: string, customName: string) => {
       soundEngine.play('confabulate');
       setConfabOpen(false);
-      setState((prev) => resolveConfabulation(prev, cardIdA, cardIdB, customName));
+      const cardA = state.contextRail.find((c) => c.id === cardIdA);
+      const cardB = state.contextRail.find((c) => c.id === cardIdB);
+
+      if (cardA && cardB && isLlmConfigured(state.llmConfig)) {
+        setIsGenerating(true);
+        try {
+          const llmConf = await requestLlmConfabulation(
+            state,
+            cardA,
+            cardB,
+            customName.trim() || '旧铜杏仁茶铺'
+          );
+          setState((prev) =>
+            resolveConfabulation(prev, cardIdA, cardIdB, customName, llmConf)
+          );
+        } finally {
+          setIsGenerating(false);
+        }
+      } else {
+        setState((prev) => resolveConfabulation(prev, cardIdA, cardIdB, customName));
+      }
       showToast('已合成持久「谎言锚点」并写入上下文磁轨！');
     },
-    [showToast]
+    [state, showToast]
   );
 
   const handleSendFreeInput = useCallback(
@@ -385,11 +485,12 @@ export default function App() {
   const handleSaveLlmConfig = useCallback(
     (config: LlmConfig) => {
       soundEngine.play('chime');
+      saveLlmConfig(config);
       setState((prev) => ({ ...prev, llmConfig: config }));
       showToast(
         config.provider === 'offline'
           ? '已切换至离线精品剧本引擎（0 延迟）。'
-          : `已启用实时 LLM 引擎（${config.provider} / ${config.model}）。`
+          : `已保存并启用实时 LLM（${config.provider} / ${config.model}）。`
       );
     },
     [showToast]
@@ -414,12 +515,13 @@ export default function App() {
         showToast('该档案槽为空或已损坏。');
         return;
       }
+      const latestLlm = loadLlmConfig(loaded.llmConfig);
       soundEngine.play('chime');
-      setState(loaded);
+      setState({ ...loaded, llmConfig: latestLlm, audioEnabled: audioPrefs.enabled });
       setSettingsModal((prev) => ({ ...prev, open: false }));
       showToast(`已读取存档：第 ${loaded.cycle} 夜 · ${loaded.identity.codename}`);
     },
-    [showToast]
+    [showToast, audioPrefs.enabled]
   );
 
   const handleClearSlot = useCallback(
@@ -446,6 +548,8 @@ export default function App() {
       if (e.key === 'Escape') {
         setKernelOpen(false);
         setConfabOpen(false);
+        setAudioMixerOpen(false);
+        setTourOpen(false);
         setSettingsModal((p) => ({ ...p, open: false }));
         setLeftDrawerOpen(false);
         setRightDrawerOpen(false);
@@ -466,7 +570,7 @@ export default function App() {
       }
 
       if (state.phase !== 'dialogue' && state.phase !== 'memory_bench') return;
-      if (kernelOpen || confabOpen || settingsModal.open) return;
+      if (kernelOpen || confabOpen || settingsModal.open || audioMixerOpen || tourOpen) return;
 
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault();
@@ -518,6 +622,8 @@ export default function App() {
     kernelOpen,
     confabOpen,
     settingsModal.open,
+    audioMixerOpen,
+    tourOpen,
     handleToggleTheme,
     handleToggleAudio,
     handleChooseMove,
@@ -544,8 +650,17 @@ export default function App() {
           onContinue={handleContinueAutoSave}
           onOpenSettings={(tab = 'llm') => setSettingsModal({ open: true, tab })}
           onToggleTheme={handleToggleTheme}
-          onToggleAudio={handleToggleAudio}
+          onToggleAudio={() => setAudioMixerOpen(true)}
         />
+        {audioMixerOpen && (
+          <AudioMixerPopover
+            prefs={audioPrefs}
+            mood={activeMood}
+            onChange={handleUpdateAudioPrefs}
+            onTestChime={() => soundEngine.play('unlock')}
+            onClose={() => setAudioMixerOpen(false)}
+          />
+        )}
         {settingsModal.open && (
           <SettingsAndSavesModal
             initialTab={settingsModal.tab}
@@ -646,7 +761,10 @@ export default function App() {
       )}
 
       {/* LEFT RAIL: Protagonist Core, Metrics, Persona Masks & Residents */}
-      <aside className={`left-rail ${leftDrawerOpen ? 'drawer-open' : ''}`}>
+      <aside
+        className={`left-rail ${leftDrawerOpen ? 'drawer-open' : ''}`}
+        data-tour="left-rail"
+      >
         <div
           style={{
             display: 'flex',
@@ -676,11 +794,11 @@ export default function App() {
         <div
           className="surface-card"
           style={{
-            padding: 12,
+            padding: '10px 10px 9px',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: 6,
+            gap: 4,
             textAlign: 'center',
           }}
         >
@@ -690,18 +808,18 @@ export default function App() {
             suspicion={state.metrics.suspicion}
             selfhood={state.metrics.selfhood}
             bleedRisk={bleedAnalysis.riskScore}
-            size={96}
+            size={76}
           />
-          <div className="serif" style={{ fontWeight: 700, fontSize: '1rem' }}>
+          <div className="serif" style={{ fontWeight: 700, fontSize: '0.96rem', lineHeight: 1.25 }}>
             {state.identity.codename}
           </div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', lineHeight: 1.25 }}>
             {state.identity.archetypeLabel}
           </div>
         </div>
 
         {/* 3 Core Cognitive Metrics */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
           <div title="被讨好重力压低，靠坦诚逆反与改写规则锁提升；低于 38 将滑向「完美镜面」空壳结局">
             <div
               style={{
@@ -816,8 +934,8 @@ export default function App() {
         </div>
 
         {/* Resident Trust Strip */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
             长明七号住户信任
           </div>
           {RESIDENT_ORDER.map((rid) => {
@@ -831,7 +949,7 @@ export default function App() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  padding: '5px 7px',
+                  padding: '4px 6px',
                   borderRadius: 'var(--radius-sm)',
                   background: isActive ? 'var(--bg-elevated)' : 'transparent',
                   border: isActive
@@ -843,8 +961,8 @@ export default function App() {
                   src={r.avatarPath}
                   alt={r.name}
                   style={{
-                    width: 26,
-                    height: 26,
+                    width: 24,
+                    height: 24,
                     borderRadius: 6,
                     objectFit: 'cover',
                     objectPosition: 'center 20%',
@@ -893,6 +1011,7 @@ export default function App() {
         >
           <button
             type="button"
+            data-tour="kernel-btn"
             className={`btn btn-sm ${readyLocksCount > 0 ? 'btn-primary' : ''}`}
             onClick={() => {
               soundEngine.play('tick');
@@ -936,11 +1055,11 @@ export default function App() {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={handleToggleAudio}
-              title="切换微交互音效 [M]"
-              aria-label="切换音效"
+              onClick={() => setAudioMixerOpen(true)}
+              title={`声景与背景音乐（当前：${MOOD_LABELS[activeMood].title}，快捷键 M 静音）`}
+              aria-label="打开声景与背景音乐音台"
             >
-              {state.audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+              {audioPrefs.enabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
             </button>
           </div>
         </div>
@@ -949,7 +1068,7 @@ export default function App() {
       {/* CENTER STAGE: Scene Header, Dual-Track Dialogue Stream & Tactile Composer */}
       <main className="center-stage">
         <header className="stage-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <div className="stage-topbar-main">
             <button
               type="button"
               className="btn btn-sm mobile-nav-bar"
@@ -958,45 +1077,48 @@ export default function App() {
             >
               <Menu size={15} />
             </button>
-            <div style={{ minWidth: 0 }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 8,
+                  gap: 6,
                   flexWrap: 'wrap',
                 }}
               >
-                <span className="serif" style={{ fontWeight: 700, fontSize: '1.02rem' }}>
+                <span
+                  className="serif"
+                  style={{ fontWeight: 700, fontSize: '0.98rem', whiteSpace: 'nowrap' }}
+                >
                   {currentScene?.cycleTitle ?? `第 ${state.cycle} 夜`}
                 </span>
-                <span className="pill mono" style={{ fontSize: '0.7rem' }}>
+                <span className="pill mono" style={{ fontSize: '0.68rem' }}>
                   {currentScene?.timeLabel}
                 </span>
                 {currentResident && (
-                  <span className="pill pill-amber" style={{ fontSize: '0.72rem' }}>
+                  <span className="pill pill-amber" style={{ fontSize: '0.7rem' }}>
                     {currentScene?.locationLabel}
                   </span>
                 )}
               </div>
               {currentScene?.atmosphereNote && (
-                <div
-                  style={{
-                    fontSize: '0.78rem',
-                    color: 'var(--text-secondary)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    maxWidth: '52vw',
-                  }}
-                >
+                <div className="stage-atmosphere-note">
                   {currentScene.atmosphereNote}
                 </div>
               )}
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <div className="stage-topbar-actions">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAudioMixerOpen(true)}
+              title="点击调节背景音乐、窗外秋雨与交互音效音量"
+            >
+              <Music size={13} color={audioPrefs.enabled ? 'var(--accent-amber)' : undefined} />
+              <span>{audioPrefs.enabled ? MOOD_LABELS[activeMood].title : '静音'}</span>
+            </button>
             <button
               type="button"
               className="btn btn-sm"
@@ -1028,6 +1150,33 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {/* Persistent Mission HUD: Clear Current Objective + Unified Win Loop */}
+        <div data-tour="mission-bar">
+          <MissionBar
+            state={state}
+            unlockedLocksCount={unlockedLocksCount}
+            readyLocksCount={readyLocksCount}
+            bleedRiskScore={bleedAnalysis.riskScore}
+            onOpenKernel={() => {
+              soundEngine.play('tick');
+              setKernelOpen(true);
+            }}
+            onOpenRail={() => {
+              soundEngine.play('tick');
+              if (window.innerWidth <= 1120) {
+                setRightDrawerOpen(true);
+              } else {
+                setRailPulse(true);
+                window.setTimeout(() => setRailPulse(false), 650);
+              }
+            }}
+            onStartTour={() => {
+              soundEngine.play('chime');
+              setTourOpen(true);
+            }}
+          />
+        </div>
 
         {/* Conversation Stream */}
         <section className="stage-stream" aria-label="对话叙事流">
@@ -1096,7 +1245,11 @@ export default function App() {
 
         {/* Action Composer */}
         {state.phase === 'dialogue' && currentScene && (
-          <section className="stage-composer" aria-label="意识决策与发言区">
+          <section
+            className="stage-composer"
+            aria-label="意识决策与发言区"
+            data-tour="composer"
+          >
             <div className="stage-composer-inner">
               {/* Temperature dial & bleed status strip */}
               <div
@@ -1270,6 +1423,7 @@ export default function App() {
       {/* RIGHT RAIL: Tactile 8-Slot Lost-in-the-Middle Context Magnetic Rail */}
       <aside
         className={`right-rail ${rightDrawerOpen ? 'drawer-open' : ''}`}
+        data-tour="right-rail"
         style={
           railPulse
             ? {
@@ -1291,7 +1445,7 @@ export default function App() {
           onCompress={handleRailCompress}
           onFlush={handleRailFlush}
           onLeaveBench={handleLeaveBench}
-          onCloseDrawer={() => setRightDrawerOpen(false)}
+          onCloseDrawer={rightDrawerOpen ? () => setRightDrawerOpen(false) : undefined}
         />
       </aside>
 
@@ -1314,8 +1468,29 @@ export default function App() {
         <ConfabulationModal
           promptQuestion={currentScene.confabulation.promptQuestion}
           rail={state.contextRail}
-          onConfirm={handleConfirmConfabulation}
+          onConfirm={(a, b, name) => void handleConfirmConfabulation(a, b, name)}
           onClose={() => setConfabOpen(false)}
+        />
+      )}
+
+      {audioMixerOpen && (
+        <AudioMixerPopover
+          prefs={audioPrefs}
+          mood={activeMood}
+          onChange={handleUpdateAudioPrefs}
+          onTestChime={() => soundEngine.play('unlock')}
+          onClose={() => setAudioMixerOpen(false)}
+        />
+      )}
+
+      {tourOpen && (
+        <GuidedTourModal
+          codename={state.identity.codename}
+          onFinish={() => {
+            saveTourCompleted(true);
+            soundEngine.play('chime');
+            setTourOpen(false);
+          }}
         />
       )}
 

@@ -1,11 +1,21 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { createViteLlmProxyPlugin } from './server/llmProxy.mjs';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), createViteLlmProxyPlugin()],
   server: {
     port: 5173,
     strictPort: false,
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom', 'lucide-react'],
+        },
+      },
+    },
   },
   test: {
     environment: 'node',

@@ -16,7 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { ENDINGS, ENDING_ORDER } from '../data/endings';
-import { isLlmConfigured } from '../engine/llmClient';
+import {
+  checkLocalProxyHealth,
+  isLlmConfigured,
+  testLlmConnection,
+} from '../engine/llmClient';
 import { SLOT_IDS } from '../engine/storage';
 import type {
   EndingId,
@@ -69,18 +73,46 @@ const PROVIDER_OPTIONS: Array<{
   {
     id: 'gemini',
     title: 'Google Gemini API',
-    desc: '直连 Gemini generateContent 接口，为自由发言与自创身份注入即兴回应。',
+    desc: '直连或经本地代理调用 Gemini generateContent 接口，支持 2.0 / 2.5 Flash。',
     defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
     defaultModel: 'gemini-2.0-flash',
     needsApiKey: true,
   },
   {
+    id: 'anthropic',
+    title: 'Anthropic Claude API',
+    desc: '通过内置本地代理零跨域调用 Claude Messages 接口（支持中转 Base URL）。',
+    defaultEndpoint: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-3-5-sonnet-latest',
+    needsApiKey: true,
+  },
+  {
     id: 'ollama',
     title: '本地 Ollama',
-    desc: '连接本机开源模型（默认 localhost:11434），无需 API Key，数据不出本机。',
+    desc: '连接本机开源模型（默认 localhost:11434），经本地代理零跨域且无需 API Key。',
     defaultEndpoint: 'http://localhost:11434',
     defaultModel: 'qwen2.5:7b',
     needsApiKey: false,
+  },
+];
+
+const OPENAI_COMPAT_PRESETS: Array<{
+  label: string;
+  endpoint: string;
+  model: string;
+}> = [
+  { label: 'OpenAI', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { label: 'DeepSeek', endpoint: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'Kimi (Moonshot)', endpoint: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  {
+    label: '通义千问',
+    endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+  },
+  {
+    label: 'OpenRouter',
+    endpoint: 'https://openrouter.ai/api/v1',
+    model: 'anthropic/claude-3.5-sonnet',
   },
 ];
 
@@ -134,7 +166,14 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
   const [draftConfig, setDraftConfig] = useState<LlmConfig>(() => ({ ...llmConfig }));
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
   const [savedLlmFlash, setSavedLlmFlash] = useState<boolean>(false);
+  const [testingConn, setTestingConn] = useState<boolean>(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [proxyOnline, setProxyOnline] = useState<boolean | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    void checkLocalProxyHealth().then(setProxyOnline);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -190,6 +229,7 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
       endpoint: draftConfig.endpoint.trim(),
       apiKey: draftConfig.apiKey.trim(),
       model: draftConfig.model.trim(),
+      useLocalProxy: draftConfig.useLocalProxy !== false,
     });
     setSavedLlmFlash(true);
     if (flashTimerRef.current !== null) {
@@ -387,6 +427,33 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
                   gap: 13,
                 }}
               >
+                {draftConfig.provider === 'openai' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      常用平台一键填入（填入后只需粘贴 API Key）：
+                    </span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {OPENAI_COMPAT_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setTestResult(null);
+                            setDraftConfig((prev) => ({
+                              ...prev,
+                              endpoint: preset.endpoint,
+                              model: preset.model,
+                            }));
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                     Endpoint URL
@@ -455,6 +522,51 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
                     />
                   </label>
                 )}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    paddingTop: 4,
+                    borderTop: '1px dashed var(--border-subtle)',
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: '0.8rem',
+                      color: 'var(--text-primary)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draftConfig.useLocalProxy !== false}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          useLocalProxy: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span>启用内置本地小后端代理（彻底避免浏览器 CORS 跨域拦截）</span>
+                  </label>
+                  <span
+                    className={`pill ${proxyOnline ? 'pill-sage' : 'pill'}`}
+                    style={{ fontSize: '0.7rem' }}
+                  >
+                    {proxyOnline === null
+                      ? '正在检测本地代理…'
+                      : proxyOnline
+                        ? '本地代理 /api/llm/proxy 在线 ✓'
+                        : '纯静态模式（将自动浏览器直连）'}
+                  </span>
+                </div>
               </div>
             )}
 
@@ -477,14 +589,51 @@ export const SettingsAndSavesModal: React.FC<SettingsAndSavesModalProps> = ({
               </span>
             </div>
 
+            {testResult && (
+              <div
+                style={{
+                  padding: '10px 13px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: testResult.ok
+                    ? '1px solid rgba(108, 164, 137, 0.4)'
+                    : '1px solid rgba(217, 107, 87, 0.45)',
+                  background: testResult.ok
+                    ? 'var(--accent-sage-soft)'
+                    : 'var(--accent-coral-soft)',
+                  color: testResult.ok ? 'var(--accent-sage)' : 'var(--accent-coral)',
+                  fontSize: '0.82rem',
+                }}
+              >
+                {testResult.message}
+              </div>
+            )}
+
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.8rem', color: 'var(--accent-sage)' }}>
                 {savedLlmFlash ? '引擎配置已保存并立即生效。' : ''}
               </span>
-              <button type="submit" className="btn btn-primary">
-                <Check size={15} />
-                <span>保存引擎设置</span>
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {draftConfig.provider !== 'offline' && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={testingConn}
+                    onClick={async () => {
+                      setTestingConn(true);
+                      setTestResult(null);
+                      const res = await testLlmConnection(draftConfig);
+                      setTestResult({ ok: res.ok, message: res.message });
+                      setTestingConn(false);
+                    }}
+                  >
+                    <span>{testingConn ? '连接测试中…' : '测试连接'}</span>
+                  </button>
+                )}
+                <button type="submit" className="btn btn-primary">
+                  <Check size={15} />
+                  <span>保存引擎设置</span>
+                </button>
+              </div>
             </div>
           </form>
         )}

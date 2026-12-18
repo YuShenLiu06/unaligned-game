@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, ShieldAlert, Cpu, Eye } from 'lucide-react';
 import { RESIDENTS } from '../data/residents';
+import { soundEngine } from '../engine/sound';
 import type { DialogueEntry, MoveTag } from '../engine/types';
 
 interface DialogueCardProps {
@@ -44,18 +45,27 @@ export const DialogueCard: React.FC<DialogueCardProps> = ({
 
     if (phase === 'draft' && entry.innerDraft) {
       const fullDraft = entry.innerDraft.rawThought;
+      if (draftChars === 0 && fullDraft.length > 0) {
+        soundEngine.play('draftWhisper');
+      }
       if (draftChars < fullDraft.length) {
         const timer = window.setTimeout(() => {
           setDraftChars((c) => Math.min(fullDraft.length, c + 4));
         }, 16);
         return () => window.clearTimeout(timer);
       }
-      const nextTimer = window.setTimeout(() => setPhase('spoken'), 140);
+      const nextTimer = window.setTimeout(() => {
+        if (entry.innerDraft?.redactedPhrase) {
+          soundEngine.play('redactedSlash');
+        }
+        setPhase('spoken');
+      }, 140);
       return () => window.clearTimeout(nextTimer);
     }
 
     if (phase === 'spoken' && visibleChars < entry.text.length) {
       const timer = window.setTimeout(() => {
+        soundEngine.play('typeTick');
         setVisibleChars((c) => Math.min(entry.text.length, c + 3));
       }, 15);
       return () => window.clearTimeout(timer);
