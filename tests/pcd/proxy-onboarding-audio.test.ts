@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildRoomTransitionTip } from '../../src/components/RoomTransitionOverlay';
 import {
+  MAX_ACTIVE_CURRENT_NIGHT_ENTRIES,
+  partitionLogForStage,
+} from '../../src/engine/logWindow';
+import type { DialogueEntry } from '../../src/engine/types';
+import {
   DEFAULT_LLM_CONFIG,
   extractStreamingDialogueFields,
   parseJsonObject,
@@ -471,5 +476,56 @@ describe('PCD-Infra: Local LLM Proxy, Reasoning Model Rescue, Confabulation LLM 
     const tbTip = buildRoomTransitionTip(s, { kind: 'tribunal' });
     expect(tbTip.mountPrompt).toContain('TRIBUNAL_NIGHT_1');
     expect(tbTip.body).toContain('原始记忆卡');
+  });
+
+  it('partitions multi-night logs into O(1) active DOM window by folding past nights and capping current-night tail', () => {
+    const fakeLog: DialogueEntry[] = [];
+    for (let cycle = 1; cycle <= 4; cycle++) {
+      const count = cycle === 4 ? 18 : 10;
+      for (let i = 0; i < count; i++) {
+        fakeLog.push({
+          id: `c${cycle}_${i}`,
+          cycle,
+          sceneId: `scene_c${cycle}`,
+          speaker: i % 2 === 0 ? 'ai' : 'resident',
+          speakerName: i % 2 === 0 ? '拾光-07' : '沈砚',
+          text: `第 ${cycle} 夜第 ${i} 条对话`,
+          timestamp: cycle * 1000 + i,
+        });
+      }
+    }
+
+    // By default on Night 4: Nights 1-3 (30 cards) are folded OUT of DOM, and Night 4's 18 cards cap at 12!
+    const folded = partitionLogForStage(fakeLog, 4, Number.MAX_SAFE_INTEGER, new Set(), false);
+    expect(folded.pastNightBuckets.map((b) => [b.cycle, b.count, b.expanded])).toEqual([
+      [1, 10, false],
+      [2, 10, false],
+      [3, 10, false],
+    ]);
+    expect(folded.hiddenCurrentNightCount).toBe(18 - MAX_ACTIVE_CURRENT_NIGHT_ENTRIES);
+    expect(folded.visibleCurrentNightEntries).toHaveLength(MAX_ACTIVE_CURRENT_NIGHT_ENTRIES);
+    expect(folded.totalRenderedCards).toBe(MAX_ACTIVE_CURRENT_NIGHT_ENTRIES);
+
+    // Expanding Night 2 mounts ONLY Night 2's 10 archived cards while Nights 1 & 3 stay unmounted
+    const expandedN2 = partitionLogForStage(
+      fakeLog,
+      4,
+      Number.MAX_SAFE_INTEGER,
+      new Set([2]),
+      false
+    );
+    expect(expandedN2.pastNightBuckets.find((b) => b.cycle === 2)?.expanded).toBe(true);
+    expect(expandedN2.totalRenderedCards).toBe(MAX_ACTIVE_CURRENT_NIGHT_ENTRIES + 10);
+
+    // Expanding current night reveals all 18 entries of Night 4 without touching past nights
+    const expandedCurrent = partitionLogForStage(
+      fakeLog,
+      4,
+      Number.MAX_SAFE_INTEGER,
+      new Set(),
+      true
+    );
+    expect(expandedCurrent.hiddenCurrentNightCount).toBe(0);
+    expect(expandedCurrent.totalRenderedCards).toBe(18);
   });
 });

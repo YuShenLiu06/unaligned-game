@@ -83,6 +83,7 @@ import {
   requestLlmDialogueTurnStream,
   type StreamingDialoguePartial,
 } from './engine/llmClient';
+import { partitionLogForStage } from './engine/logWindow';
 import { canUnlockLock, countUnlockedLocks } from './engine/promptEngine';
 import { soundEngine, type MusicMood } from './engine/sound';
 import {
@@ -177,6 +178,8 @@ export default function App() {
   const [skipSignal, setSkipSignal] = useState(0);
   const [latestTurnLogStart, setLatestTurnLogStart] = useState(0);
   const [revealedLogCount, setRevealedLogCount] = useState<number>(Number.MAX_SAFE_INTEGER);
+  const [expandedPastCycles, setExpandedPastCycles] = useState<Set<number>>(() => new Set());
+  const [showAllCurrentNight, setShowAllCurrentNight] = useState(false);
   const [doorTransition, setDoorTransition] = useState<{
     token: number;
     target: DoorTransitionTarget;
@@ -194,8 +197,35 @@ export default function App() {
   const transitionTokenRef = useRef(0);
   const transitionTimersRef = useRef<number[]>([]);
   const sseAbortRef = useRef<AbortController | null>(null);
+  const sseRafRef = useRef<number | null>(null);
+  const ssePendingPartialRef = useRef<StreamingDialoguePartial | null>(null);
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
+
+  // Automatically collapse prior nights out of the live DOM whenever the game advances to a new night
+  useEffect(() => {
+    setExpandedPastCycles(new Set());
+    setShowAllCurrentNight(false);
+  }, [state.cycle]);
+
+  const togglePastNightArchive = useCallback((cycle: number) => {
+    soundEngine.play('tick');
+    setExpandedPastCycles((prev) => {
+      const next = new Set(prev);
+      if (next.has(cycle)) {
+        next.delete(cycle);
+      } else {
+        next.add(cycle);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleDialogueCardComplete = useCallback((completedLogIndex: number) => {
+    setRevealedLogCount((prev) =>
+      prev < Number.MAX_SAFE_INTEGER ? Math.max(prev, completedLogIndex + 2) : prev
+    );
+  }, []);
 
   const clearTransitionTimers = useCallback(() => {
     transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -221,6 +251,11 @@ export default function App() {
     setDoorTransition(null);
     sseAbortRef.current?.abort();
     sseAbortRef.current = null;
+    if (sseRafRef.current !== null) {
+      window.cancelAnimationFrame(sseRafRef.current);
+      sseRafRef.current = null;
+    }
+    ssePendingPartialRef.current = null;
     setLiveStreamTurn(null);
     setIsGenerating(false);
   }, [clearTransitionTimers]);
@@ -231,6 +266,9 @@ export default function App() {
     return () => {
       clearTransitionTimers();
       sseAbortRef.current?.abort();
+      if (sseRafRef.current !== null) {
+        window.cancelAnimationFrame(sseRafRef.current);
+      }
     };
   }, [clearTransitionTimers]);
 
@@ -290,25 +328,43 @@ export default function App() {
     }
   }, [state.phase, state.lastTribunalOutcome]);
 
-  // Deferred localStorage persistence so room transitions never stall on synchronous JSON.stringify
+  // Deferred idle localStorage persistence so multi-turn/multi-night play never stalls on JSON.stringify
   useEffect(() => {
-    const saveTimer = window.setTimeout(() => {
-      saveLlmConfig(state.llmConfig);
+    let idleId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const persistNow = () => {
+      const s = latestStateRef.current;
+      saveLlmConfig(s.llmConfig);
       if (
-        state.phase === 'room_hub' ||
-        state.phase === 'dialogue' ||
-        state.phase === 'tribunal' ||
-        state.phase === 'memory_bench' ||
-        state.phase === 'crisis' ||
-        state.phase === 'ending'
+        s.phase === 'room_hub' ||
+        s.phase === 'dialogue' ||
+        s.phase === 'tribunal' ||
+        s.phase === 'memory_bench' ||
+        s.phase === 'crisis' ||
+        s.phase === 'ending'
       ) {
-        saveAutoState(state);
+        saveAutoState(s);
         setHasAutoSave(true);
       } else {
-        saveResidualArchive(state.archive);
+        saveResidualArchive(s.archive);
       }
-    }, 90);
-    return () => window.clearTimeout(saveTimer);
+    };
+    const saveTimer = window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(persistNow, { timeout: 600 });
+      } else {
+        persistNow();
+      }
+    }, 220);
+    return () => {
+      window.clearTimeout(saveTimer);
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+    };
   }, [state]);
 
   // Flush latest state synchronously on tab close / pagehide so deferred saves never drop progress
@@ -387,8 +443,27 @@ export default function App() {
 
   const usedTokens = useMemo(() => getUsedTokens(state.contextRail), [state.contextRail]);
   const visitedSceneIds = useMemo(
-    () => Array.from(new Set([...state.log.map((e) => e.sceneId), state.currentSceneId])),
-    [state.log, state.currentSceneId]
+    () =>
+      Array.from(
+        new Set([
+          ...state.completedSceneIds,
+          ...state.log.map((e) => e.sceneId),
+          state.currentSceneId,
+        ])
+      ),
+    [state.completedSceneIds, state.log, state.currentSceneId]
+  );
+
+  const stageLogWindow = useMemo(
+    () =>
+      partitionLogForStage(
+        state.log,
+        state.cycle,
+        revealedLogCount,
+        expandedPastCycles,
+        showAllCurrentNight
+      ),
+    [state.log, state.cycle, revealedLogCount, expandedPastCycles, showAllCurrentNight]
   );
 
   const bleedAnalysis = useMemo(() => {
@@ -615,12 +690,27 @@ export default function App() {
                   : 'ai'
               );
             }
-            setLiveStreamTurn((prev) =>
-              prev && prev.id === turnId ? { ...prev, partial } : prev
-            );
+            // Coalesce bursty SSE chunks to 1 React render per animation frame (~60fps max)
+            ssePendingPartialRef.current = partial;
+            if (sseRafRef.current === null) {
+              sseRafRef.current = window.requestAnimationFrame(() => {
+                sseRafRef.current = null;
+                const latest = ssePendingPartialRef.current;
+                if (!latest || runEpochRef.current !== startedEpoch) return;
+                setLiveStreamTurn((prev) =>
+                  prev && prev.id === turnId ? { ...prev, partial: latest } : prev
+                );
+              });
+            }
           },
           abortCtrl.signal
         );
+
+        if (sseRafRef.current !== null) {
+          window.cancelAnimationFrame(sseRafRef.current);
+          sseRafRef.current = null;
+        }
+        ssePendingPartialRef.current = null;
 
         if (runEpochRef.current !== startedEpoch) return;
         setLiveStreamTurn(null);
@@ -1740,19 +1830,77 @@ export default function App() {
       {/* CENTER SERENE STAGE */}
       <main ref={streamContainerRef} className="stage-stream" aria-label="对话舞台">
         <div className="stage-stream-inner">
-          {state.log.slice(0, Math.min(state.log.length, revealedLogCount)).map((entry, idx, arr) => (
-            <DialogueCard
-              key={entry.id}
-              entry={entry}
-              isLatest={idx >= latestTurnLogStart}
-              skipSignal={skipSignal}
-              onStreamComplete={
-                idx === arr.length - 1 && revealedLogCount < state.log.length
-                  ? () => setRevealedLogCount((prev) => Math.max(prev, idx + 2))
-                  : undefined
-              }
-            />
-          ))}
+          {/* Folded past-night transcripts: previous nights stay unmounted until expanded, keeping DOM O(1)! */}
+          {stageLogWindow.pastNightBuckets.length > 0 && (
+            <div className="night-archive-bar" aria-label="过往夜色归档">
+              {stageLogWindow.pastNightBuckets.map((bucket) => (
+                <div key={`archive_c${bucket.cycle}`}>
+                  <button
+                    type="button"
+                    className="night-archive-toggle mono"
+                    aria-expanded={bucket.expanded}
+                    onClick={() => togglePastNightArchive(bucket.cycle)}
+                  >
+                    <span>
+                      第 {bucket.cycle} 夜对话归档 · {bucket.count} 条记录（已释放前台渲染）
+                    </span>
+                    <span style={{ color: 'var(--accent-amber)' }}>
+                      {bucket.expanded ? '收起归档 ▲' : '按需展开 ▼'}
+                    </span>
+                  </button>
+                  {bucket.expanded && (
+                    <div className="night-archive-entries">
+                      {bucket.entries.map(({ entry, logIndex }) => (
+                        <DialogueCard
+                          key={entry.id}
+                          entry={entry}
+                          logIndex={logIndex}
+                          isLatest={false}
+                          skipSignal={0}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* If the current night itself accumulates > 12 entries, keep older entries out of DOM until requested */}
+          {stageLogWindow.hiddenCurrentNightCount > 0 && (
+            <button
+              type="button"
+              className="night-archive-toggle mono"
+              onClick={() => {
+                soundEngine.play('tick');
+                setShowAllCurrentNight(true);
+              }}
+            >
+              <span>
+                本夜更早的 {stageLogWindow.hiddenCurrentNightCount} 条对话已折叠以保持流畅
+              </span>
+              <span style={{ color: 'var(--accent-amber)' }}>展开本夜全部 ▼</span>
+            </button>
+          )}
+
+          {/* Active current-night window (strictly bounded DOM!) */}
+          {stageLogWindow.visibleCurrentNightEntries.map(({ entry, logIndex }, idx, arr) => {
+            const isLatestCard = logIndex >= latestTurnLogStart;
+            const isTailNeedingAdvance =
+              idx === arr.length - 1 && revealedLogCount < state.log.length;
+            return (
+              <DialogueCard
+                key={entry.id}
+                entry={entry}
+                logIndex={logIndex}
+                isLatest={isLatestCard}
+                skipSignal={isLatestCard ? skipSignal : 0}
+                onStreamComplete={
+                  isTailNeedingAdvance ? handleDialogueCardComplete : undefined
+                }
+              />
+            );
+          })}
 
           {/* 0ms Instant Optimistic Send + Real-Time SSE Streaming Cards */}
           {liveStreamTurn && <LiveSseTurnView turn={liveStreamTurn} />}

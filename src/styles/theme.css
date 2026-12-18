@@ -7,6 +7,8 @@
   --bg-surface-solid: #1c1b18;
   --bg-surface-soft: rgba(20, 19, 17, 0.78);
   --bg-elevated: rgba(34, 32, 28, 0.92);
+  --bg-card-paper: rgba(26, 24, 21, 0.91);
+  --bg-card-ai: rgba(34, 31, 27, 0.94);
   --bg-hover: rgba(48, 45, 39, 0.92);
 
   --text-primary: #ece8df;
@@ -40,6 +42,8 @@
   --bg-surface-solid: #fcf9f3;
   --bg-surface-soft: rgba(245, 240, 231, 0.84);
   --bg-elevated: rgba(255, 255, 255, 0.95);
+  --bg-card-paper: rgba(252, 249, 243, 0.94);
+  --bg-card-ai: rgba(255, 253, 249, 0.96);
   --bg-hover: rgba(235, 228, 215, 0.92);
 
   --text-primary: #221f1b;
@@ -980,12 +984,15 @@ select:focus-visible {
   margin-top: 1px;
 }
 
-/* Dialogue entries */
+/* Dialogue entries — GPU-lean translucent paper + CSS containment (zero per-card backdrop-filter storm!) */
 .entry-system {
   padding: 10px 14px;
   border-left: 2px solid var(--border-strong);
   font-size: 0.88rem;
   color: var(--text-secondary);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+  contain: layout style;
 }
 
 .entry-resident {
@@ -994,10 +1001,13 @@ select:focus-visible {
   align-items: flex-start;
   padding: 16px 18px;
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  background: var(--bg-card-paper);
   border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(8px);
-  animation: slideUp 200ms var(--ease);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 136px;
+  contain: layout style paint;
+  animation: slideUp 180ms var(--ease);
 }
 
 .resident-portrait-frame {
@@ -1219,10 +1229,51 @@ select:focus-visible {
   gap: 10px;
   padding: 16px 18px;
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--bg-card-ai);
   border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(8px);
-  animation: slideUp 200ms var(--ease);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 168px;
+  contain: layout style paint;
+  animation: slideUp 180ms var(--ease);
+}
+
+/* Folded past-night & long-turn archive controls (keeps active DOM O(1) across nights) */
+.night-archive-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.night-archive-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-surface-soft);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.night-archive-toggle:hover {
+  border-color: var(--accent-amber);
+  color: var(--text-primary);
+  background: var(--bg-card-paper);
+}
+
+.night-archive-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0 6px 10px;
+  border-left: 1px dashed var(--border-strong);
 }
 
 .inner-draft-box {

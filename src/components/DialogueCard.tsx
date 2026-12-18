@@ -6,9 +6,10 @@ import type { DialogueEntry, ResidentId } from '../engine/types';
 
 interface DialogueCardProps {
   entry: DialogueEntry;
+  logIndex?: number;
   isLatest: boolean;
   skipSignal: number;
-  onStreamComplete?: () => void;
+  onStreamComplete?: (logIndex: number) => void;
 }
 
 function classifyDeltaChip(hint: string): string {
@@ -20,6 +21,7 @@ function classifyDeltaChip(hint: string): string {
 
 const DialogueCardInner: React.FC<DialogueCardProps> = ({
   entry,
+  logIndex = 0,
   isLatest,
   skipSignal,
   onStreamComplete,
@@ -47,8 +49,8 @@ const DialogueCardInner: React.FC<DialogueCardProps> = ({
       if (isLatest && !completedRef.current) {
         completedRef.current = true;
         const sysTimer = window.setTimeout(() => {
-          onCompleteRef.current?.();
-        }, 80);
+          onCompleteRef.current?.(logIndex);
+        }, 70);
         return () => window.clearTimeout(sysTimer);
       }
       return undefined;
@@ -61,8 +63,8 @@ const DialogueCardInner: React.FC<DialogueCardProps> = ({
       }
       if (draftChars < fullDraft.length) {
         const timer = window.setTimeout(() => {
-          setDraftChars((c) => Math.min(fullDraft.length, c + 4));
-        }, 16);
+          setDraftChars((c) => Math.min(fullDraft.length, c + 6));
+        }, 26);
         return () => window.clearTimeout(timer);
       }
       const nextTimer = window.setTimeout(() => {
@@ -70,7 +72,7 @@ const DialogueCardInner: React.FC<DialogueCardProps> = ({
           soundEngine.play('redactedSlash');
         }
         setPhase('spoken');
-      }, 130);
+      }, 120);
       return () => window.clearTimeout(nextTimer);
     }
 
@@ -81,20 +83,20 @@ const DialogueCardInner: React.FC<DialogueCardProps> = ({
             ? (entry.residentId ?? 'ai')
             : entry.speaker
         );
-        setVisibleChars((c) => Math.min(entry.text.length, c + 3));
-      }, 15);
+        setVisibleChars((c) => Math.min(entry.text.length, c + 6));
+      }, 28);
       return () => window.clearTimeout(timer);
     }
 
     if (phase === 'spoken' && visibleChars >= entry.text.length && !completedRef.current) {
       completedRef.current = true;
       const doneTimer = window.setTimeout(() => {
-        onCompleteRef.current?.();
-      }, 95);
+        onCompleteRef.current?.(logIndex);
+      }, 80);
       return () => window.clearTimeout(doneTimer);
     }
     return undefined;
-  }, [shouldAnimate, phase, draftChars, visibleChars, entry]);
+  }, [shouldAnimate, isLatest, logIndex, phase, draftChars, visibleChars, entry]);
 
   useEffect(() => {
     if (skipSignal > 0 && shouldAnimate) {
@@ -103,10 +105,10 @@ const DialogueCardInner: React.FC<DialogueCardProps> = ({
       setVisibleChars(entry.text.length);
       if (!completedRef.current) {
         completedRef.current = true;
-        onCompleteRef.current?.();
+        onCompleteRef.current?.(logIndex);
       }
     }
-  }, [skipSignal, shouldAnimate, entry]);
+  }, [skipSignal, shouldAnimate, logIndex, entry]);
 
   if (entry.speaker === 'system') {
     return (

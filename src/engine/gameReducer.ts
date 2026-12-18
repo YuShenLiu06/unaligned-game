@@ -269,7 +269,13 @@ function captureCheckpoint(
   cycle: number,
   sceneId: string
 ): CheckpointSnapshot[] {
-  const withoutCheckpoints = { ...state, checkpoints: [] };
+  // Trim checkpoint snapshot logs to the most recent 24 entries so nested checkpoint JSON stays lightweight
+  // across multi-night play without losing any mechanical state, flags, rail cards, or current-night transcript.
+  const withoutCheckpoints = {
+    ...state,
+    log: state.log.slice(-24),
+    checkpoints: [],
+  };
   const snapshot: CheckpointSnapshot = {
     id: cpId,
     label,
@@ -279,7 +285,7 @@ function captureCheckpoint(
     snapshotJson: JSON.stringify(withoutCheckpoints),
   };
   const filtered = state.checkpoints.filter((c) => c.id !== cpId);
-  return [...filtered, snapshot].slice(-8);
+  return [...filtered, snapshot].slice(-6);
 }
 
 const CHECKPOINT_ENTRY_SCENES = new Set([
